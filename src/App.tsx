@@ -1,17 +1,27 @@
-import { useEffect, useState } from 'react'
-import './App.css'
+import { useEffect, useMemo, useState } from 'react'
 
 type Me = { username: string | null; role: string | null }
+type FeedItem = {
+  fileId: string
+  path: string
+  likes: number
+  uploadedBy: string | null
+  likedByMe: boolean
+}
+type View = 'community' | 'login'
 
-function App() {
+export default function App() {
   const [me, setMe] = useState<Me | null>(null)
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [term, setTerm] = useState('')
-  const [results, setResults] = useState<string[]>([])
+  const [view, setView] = useState<View>('community')
 
-  // Check current auth on load (reads the gb_auth cookie via the gateway).
+  // Legacy community.php sets this background on <body>; mirror it.
+  useEffect(() => {
+    document.body.style.backgroundImage = 'url(/assets/goober.jpg)'
+    return () => {
+      document.body.style.backgroundImage = ''
+    }
+  }, [])
+
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
@@ -19,7 +29,111 @@ function App() {
       .catch(() => {})
   }, [])
 
-  async function login(e: React.FormEvent) {
+  async function logout() {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+    setMe(null)
+    setView('community')
+  }
+
+  return (
+    <>
+      <Nav me={me} view={view} onNavigate={setView} onLogout={logout} />
+      {view === 'login' ? (
+        <Login
+          onSuccess={(m) => {
+            setMe(m)
+            setView('community')
+          }}
+        />
+      ) : (
+        <Community me={me} />
+      )}
+    </>
+  )
+}
+
+function Nav({
+  me,
+  view,
+  onNavigate,
+  onLogout,
+}: {
+  me: Me | null
+  view: View
+  onNavigate: (v: View) => void
+  onLogout: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <nav>
+      <div className="menu-toggle" onClick={() => setOpen((o) => !o)}>
+        ☰
+      </div>
+      <ul className={open ? 'show' : ''}>
+        {me?.username ? (
+          <li>
+            <span className="nav-link">Welcome, {me.username}!</span>
+          </li>
+        ) : (
+          <li>
+            <a
+              href="#"
+              className={view === 'login' ? 'active' : ''}
+              onClick={(e) => {
+                e.preventDefault()
+                onNavigate('login')
+              }}
+            >
+              Login
+            </a>
+          </li>
+        )}
+        <li>
+          <a
+            href="#"
+            className={view === 'community' ? 'active' : ''}
+            onClick={(e) => {
+              e.preventDefault()
+              onNavigate('community')
+            }}
+          >
+            Community
+          </a>
+        </li>
+        <li>
+          <a href="#" onClick={(e) => e.preventDefault()}>
+            Upload
+          </a>
+        </li>
+        <li>
+          <a href="#" onClick={(e) => e.preventDefault()}>
+            Messages
+          </a>
+        </li>
+        {me?.username && (
+          <li>
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault()
+                onLogout()
+              }}
+            >
+              Logout
+            </a>
+          </li>
+        )}
+      </ul>
+    </nav>
+  )
+}
+
+function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+
+  async function submit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
     const r = await fetch('/api/auth/login', {
@@ -28,72 +142,119 @@ function App() {
       credentials: 'same-origin',
       body: JSON.stringify({ username, password }),
     })
-    if (r.ok) setMe(await r.json())
+    if (r.ok) onSuccess(await r.json())
     else setError((await r.json().catch(() => ({})))?.error ?? 'Login failed')
   }
 
-  async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
-    setMe(null)
-    setResults([])
-  }
+  return (
+    <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto' }}>
+      <h2 style={{ textAlign: 'center' }}>Log in</h2>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
+        <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+        <input
+          type="password"
+          placeholder="Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <button className="scroll-item-btn" type="submit">
+          Log in
+        </button>
+        {error && <p style={{ color: '#c0392b' }}>{error}</p>}
+      </form>
+    </div>
+  )
+}
 
-  // Live user search against the migrated C# endpoint (/api/users/search).
+function Community({ me }: { me: Me | null }) {
+  const [items, setItems] = useState<FeedItem[]>([])
+  const [filter, setFilter] = useState('')
+  const [loading, setLoading] = useState(true)
+
   useEffect(() => {
-    if (!me || term.trim().length < 2) {
-      setResults([])
-      return
-    }
-    const id = setTimeout(() => {
-      fetch(`/api/users/search?term=${encodeURIComponent(term.trim())}`, { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.json() : []))
-        .then((d) => setResults(Array.isArray(d) ? d : []))
-        .catch(() => setResults([]))
-    }, 250)
-    return () => clearTimeout(id)
-  }, [term, me])
+    fetch('/api/items', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: FeedItem[]) => setItems(Array.isArray(d) ? d : []))
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false))
+  }, [])
 
-  if (!me) {
-    return (
-      <main className="card">
-        <h1>GooberBox</h1>
-        <form onSubmit={login}>
-          <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button type="submit">Log in</button>
-        </form>
-        {error && <p className="error">{error}</p>}
-      </main>
+  const shown = useMemo(() => {
+    const f = filter.trim().toLowerCase()
+    if (!f) return items
+    return items.filter((i) => (i.uploadedBy ?? '').toLowerCase().includes(f))
+  }, [items, filter])
+
+  async function toggleLike(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/like`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    })
+    if (!r.ok) return
+    const data = await r.json()
+    setItems((prev) =>
+      prev.map((it) =>
+        it.fileId === item.fileId
+          ? { ...it, likedByMe: data.action === 'liked', likes: data.newLikeCount }
+          : it,
+      ),
     )
   }
 
   return (
-    <main className="card">
-      <header>
-        <span>
-          Signed in as <strong>{me.username}</strong>
-        </span>
-        <button onClick={logout}>Log out</button>
-      </header>
-      <h2>Find users</h2>
-      <input
-        placeholder="Search users (min 2 chars)…"
-        value={term}
-        onChange={(e) => setTerm(e.target.value)}
-      />
-      <ul>
-        {results.map((u) => (
-          <li key={u}>{u}</li>
+    <>
+      <div className="conversations-community">
+        <div className="search-container">
+          <input
+            type="text"
+            id="userSearch"
+            placeholder="Search posts by user..."
+            style={{ fontSize: 16 }}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <button id="searchBtn" style={{ marginLeft: 5 }}>
+            Search
+          </button>
+        </div>
+      </div>
+
+      <div className="scroll-container">
+        {loading && <p style={{ color: '#fff' }}>Loading…</p>}
+        {!loading && shown.length === 0 && <p style={{ color: '#fff' }}>No posts yet.</p>}
+        {shown.map((item) => (
+          <div className="scroll-item" key={item.fileId}>
+            <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
+              <source src={`/api/stream_video.php?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
+              Your browser does not support HTML5 video.
+            </video>
+            <br />
+            <button
+              className={`like-btn${item.likedByMe ? ' liked' : ''}`}
+              onClick={() => toggleLike(item)}
+              disabled={!me?.username}
+              title={me?.username ? '' : 'Please login to like'}
+            >
+              {me?.username ? (
+                <>
+                  <span className="heart">{item.likedByMe ? '♥' : '♡'}</span>
+                  <span className="like-text">{item.likedByMe ? 'Liked' : 'Like'}</span>
+                  <span className="like-count">({item.likes})</span>
+                </>
+              ) : (
+                <>
+                  <span>Please log in to like.</span>
+                  <span className="like-count">({item.likes})</span>
+                </>
+              )}
+            </button>
+            <a href="#" className="scroll-item-btn" style={{ flex: 1 }} onClick={(e) => e.preventDefault()}>
+              See what people think
+            </a>
+          </div>
         ))}
-        {term.trim().length >= 2 && results.length === 0 && <li className="muted">No matches</li>}
-      </ul>
-    </main>
+      </div>
+    </>
   )
 }
-
-export default App
