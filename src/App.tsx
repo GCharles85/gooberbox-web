@@ -256,7 +256,7 @@ function FeedCard({
   return (
     <div className="scroll-item">
       <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
-        <source src={`/api/stream_video.php?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
+        <source src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
         Your browser does not support HTML5 video.
       </video>
       <br />
