@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 type Me = { username: string | null; role: string | null }
+type Convo = { conversationId: number; participant: string; lastMessageTime: string }
+type Msg = { messageId: number; content: string | null; sender: string; unixSeconds: number }
 type FeedItem = {
   fileId: string
   path: string
@@ -9,7 +11,7 @@ type FeedItem = {
   likedByMe: boolean
 }
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
-type View = 'community' | 'login'
+type View = 'community' | 'login' | 'messages'
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
@@ -46,6 +48,8 @@ export default function App() {
             setView('community')
           }}
         />
+      ) : view === 'messages' ? (
+        <Messages me={me} />
       ) : (
         <Community me={me} />
       )}
@@ -107,7 +111,14 @@ function Nav({
           </a>
         </li>
         <li>
-          <a href="#" onClick={(e) => e.preventDefault()}>
+          <a
+            href="#"
+            className={view === 'messages' ? 'active' : ''}
+            onClick={(e) => {
+              e.preventDefault()
+              onNavigate(me?.username ? 'messages' : 'login')
+            }}
+          >
             Messages
           </a>
         </li>
@@ -345,6 +356,161 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
       ) : (
         <p className="comment-muted">Log in to comment.</p>
       )}
+    </div>
+  )
+}
+
+function Messages({ me }: { me: Me | null }) {
+  const [convos, setConvos] = useState<Convo[]>([])
+  const [selected, setSelected] = useState<Convo | null>(null)
+  const [msgs, setMsgs] = useState<Msg[]>([])
+  const [text, setText] = useState('')
+  const [newUser, setNewUser] = useState('')
+  const lastIdRef = useRef(0)
+
+  const loadConvos = useCallback(() => {
+    fetch('/api/conversations', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: Convo[]) => setConvos(Array.isArray(d) ? d : []))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (me?.username) loadConvos()
+  }, [me, loadConvos])
+
+  // Full history on selecting a conversation.
+  useEffect(() => {
+    lastIdRef.current = 0
+    if (!selected) {
+      setMsgs([])
+      return
+    }
+    let active = true
+    fetch(`/api/messages?conversationId=${selected.conversationId}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: Msg[]) => {
+        if (!active) return
+        const arr = Array.isArray(d) ? d : []
+        setMsgs(arr)
+        lastIdRef.current = arr.length ? arr[arr.length - 1].messageId : 0
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [selected])
+
+  // Poll for newer messages (afterId) every 3s — the collapsed endpoint's incremental mode.
+  useEffect(() => {
+    if (!selected) return
+    const id = setInterval(() => {
+      fetch(`/api/messages?conversationId=${selected.conversationId}&afterId=${lastIdRef.current}`, {
+        credentials: 'same-origin',
+      })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((d: Msg[]) => {
+          const arr = Array.isArray(d) ? d : []
+          if (arr.length) {
+            setMsgs((prev) => [...prev, ...arr])
+            lastIdRef.current = arr[arr.length - 1].messageId
+          }
+        })
+        .catch(() => {})
+    }, 3000)
+    return () => clearInterval(id)
+  }, [selected])
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selected || !text.trim()) return
+    const r = await fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        conversationId: selected.conversationId,
+        receiverUser: selected.participant,
+        content: text.trim(),
+      }),
+    })
+    if (r.ok) {
+      const m: Msg = await r.json()
+      setMsgs((prev) => [...prev, m])
+      lastIdRef.current = m.messageId
+      setText('')
+      loadConvos()
+    }
+  }
+
+  async function startConvo(e: React.FormEvent) {
+    e.preventDefault()
+    const u = newUser.trim()
+    if (!u) return
+    const r = await fetch('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ username: u }),
+    })
+    if (r.ok) {
+      const c = await r.json()
+      setNewUser('')
+      loadConvos()
+      setSelected({ conversationId: c.conversationId, participant: c.username, lastMessageTime: '' })
+    } else if (r.status === 404) {
+      alert('User not found')
+    }
+  }
+
+  if (!me?.username) {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16 }}>
+        <p>Log in to view your messages.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="messenger">
+      <aside className="convo-list">
+        <form onSubmit={startConvo} className="new-convo">
+          <input placeholder="New chat: username…" value={newUser} onChange={(e) => setNewUser(e.target.value)} />
+          <button type="submit">Start</button>
+        </form>
+        {convos.length === 0 && <p className="comment-muted" style={{ padding: 8 }}>No conversations yet.</p>}
+        {convos.map((c) => (
+          <div
+            key={c.conversationId}
+            className={`convo-row${selected?.conversationId === c.conversationId ? ' active' : ''}`}
+            onClick={() => setSelected(c)}
+          >
+            <span className="convo-name">{c.participant}</span>
+          </div>
+        ))}
+      </aside>
+      <section className="thread">
+        {!selected ? (
+          <p className="comment-muted" style={{ padding: 16 }}>Select a conversation.</p>
+        ) : (
+          <>
+            <div className="thread-head">{selected.participant}</div>
+            <div className="thread-msgs">
+              {msgs.map((m) => (
+                <div key={m.messageId} className={`msg${m.sender === me.username ? ' mine' : ''}`}>
+                  <span className="msg-content">{m.content}</span>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={send} className="thread-send">
+              <input placeholder="Type a message…" value={text} onChange={(e) => setText(e.target.value)} />
+              <button type="submit" disabled={!text.trim()}>
+                Send
+              </button>
+            </form>
+          </>
+        )}
+      </section>
     </div>
   )
 }
