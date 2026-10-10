@@ -8,6 +8,7 @@ type FeedItem = {
   uploadedBy: string | null
   likedByMe: boolean
 }
+type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
 type View = 'community' | 'login'
 
 export default function App() {
@@ -224,37 +225,126 @@ function Community({ me }: { me: Me | null }) {
         {loading && <p style={{ color: '#fff' }}>Loading…</p>}
         {!loading && shown.length === 0 && <p style={{ color: '#fff' }}>No posts yet.</p>}
         {shown.map((item) => (
-          <div className="scroll-item" key={item.fileId}>
-            <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
-              <source src={`/api/stream_video.php?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
-              Your browser does not support HTML5 video.
-            </video>
-            <br />
-            <button
-              className={`like-btn${item.likedByMe ? ' liked' : ''}`}
-              onClick={() => toggleLike(item)}
-              disabled={!me?.username}
-              title={me?.username ? '' : 'Please login to like'}
-            >
-              {me?.username ? (
-                <>
-                  <span className="heart">{item.likedByMe ? '♥' : '♡'}</span>
-                  <span className="like-text">{item.likedByMe ? 'Liked' : 'Like'}</span>
-                  <span className="like-count">({item.likes})</span>
-                </>
-              ) : (
-                <>
-                  <span>Please log in to like.</span>
-                  <span className="like-count">({item.likes})</span>
-                </>
-              )}
-            </button>
-            <a href="#" className="scroll-item-btn" style={{ flex: 1 }} onClick={(e) => e.preventDefault()}>
-              See what people think
-            </a>
-          </div>
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} />
         ))}
       </div>
     </>
+  )
+}
+
+function FeedCard({
+  item,
+  me,
+  onToggleLike,
+}: {
+  item: FeedItem
+  me: Me | null
+  onToggleLike: (item: FeedItem) => void
+}) {
+  const [showComments, setShowComments] = useState(false)
+  return (
+    <div className="scroll-item">
+      <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
+        <source src={`/api/stream_video.php?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
+        Your browser does not support HTML5 video.
+      </video>
+      <br />
+      <button
+        className={`like-btn${item.likedByMe ? ' liked' : ''}`}
+        onClick={() => onToggleLike(item)}
+        disabled={!me?.username}
+        title={me?.username ? '' : 'Please login to like'}
+      >
+        {me?.username ? (
+          <>
+            <span className="heart">{item.likedByMe ? '♥' : '♡'}</span>
+            <span className="like-text">{item.likedByMe ? 'Liked' : 'Like'}</span>
+            <span className="like-count">({item.likes})</span>
+          </>
+        ) : (
+          <>
+            <span>Please log in to like.</span>
+            <span className="like-count">({item.likes})</span>
+          </>
+        )}
+      </button>
+      <a
+        href="#"
+        className="scroll-item-btn"
+        style={{ flex: 1 }}
+        onClick={(e) => {
+          e.preventDefault()
+          setShowComments((s) => !s)
+        }}
+      >
+        {showComments ? 'Hide comments' : 'See what people think'}
+      </a>
+      {showComments && <CommentsPanel fileId={item.fileId} me={me} />}
+    </div>
+  )
+}
+
+function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
+  const [comments, setComments] = useState<CommentItem[]>([])
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [posting, setPosting] = useState(false)
+
+  useEffect(() => {
+    fetch(`/api/items/${encodeURIComponent(fileId)}/comments`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: CommentItem[]) => setComments(Array.isArray(d) ? d : []))
+      .catch(() => setComments([]))
+      .finally(() => setLoading(false))
+  }, [fileId])
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    const content = text.trim()
+    if (!content) return
+    setPosting(true)
+    try {
+      const r = await fetch(`/api/items/${encodeURIComponent(fileId)}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ content }),
+      })
+      if (r.ok) {
+        const data = await r.json()
+        setComments((prev) => [...prev, data.comment])
+        setText('')
+      }
+    } finally {
+      setPosting(false)
+    }
+  }
+
+  return (
+    <div className="comments-panel">
+      {loading && <p className="comment-muted">Loading comments…</p>}
+      {!loading && comments.length === 0 && <p className="comment-muted">No comments yet.</p>}
+      {comments.map((c) => (
+        <div className="comment" key={c.id}>
+          <span className="comment-user">{c.username ?? 'anon'}</span>
+          <span className="comment-body">{c.content}</span>
+        </div>
+      ))}
+      {me?.username ? (
+        <form onSubmit={submit} className="comment-form">
+          <input
+            placeholder="Add a comment…"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={posting}
+          />
+          <button type="submit" disabled={posting || !text.trim()}>
+            Post
+          </button>
+        </form>
+      ) : (
+        <p className="comment-muted">Log in to comment.</p>
+      )}
+    </div>
   )
 }

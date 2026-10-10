@@ -1175,3 +1175,27 @@ nav ul li a:hover {
 }
 
 
+
+/* --- React comments panel (migration addition, not in legacy style.css) --- */
+.comments-panel {
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px;
+    background: rgba(255, 255, 255, 0.9);
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+.comments-panel .comment {
+    display: flex;
+    gap: 6px;
+    padding: 4px 0;
+    border-bottom: 1px solid #eee;
+    font-size: 14px;
+}
+.comments-panel .comment-user { font-weight: bold; color: #333; }
+.comments-panel .comment-body { color: #444; }
+.comments-panel .comment-muted { color: #888; font-size: 13px; margin: 4px 0; }
+.comments-panel .comment-form { display: flex; gap: 6px; margin-top: 8px; }
+.comments-panel .comment-form input { flex: 1; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+.comments-panel .comment-form button { padding: 6px 12px; border: none; border-radius: 6px; background: #646cff; color: #fff; cursor: pointer; }
+.comments-panel .comment-form button:disabled { opacity: 0.5; cursor: default; }
