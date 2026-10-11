@@ -365,13 +365,15 @@ function Community({ me }: { me: Me | null }) {
   const [loading, setLoading] = useState(true)
   const [suggestions, setSuggestions] = useState<string[]>([])
 
+  // Reload the feed on auth change too (login/logout/account-delete), so e.g. a just-deleted
+  // account's posts disappear without a manual reload, and likedByMe reflects the current user.
   useEffect(() => {
     fetch('/api/items', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : []))
       .then((d: FeedItem[]) => setItems(Array.isArray(d) ? d : []))
       .catch(() => setItems([]))
       .finally(() => setLoading(false))
-  }, [])
+  }, [me])
 
   // Username autocomplete via the migrated search_users endpoint (auth required).
   useEffect(() => {
