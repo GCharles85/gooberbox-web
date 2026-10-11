@@ -25,7 +25,7 @@ export default function App() {
   const [view, setView] = useState<View>('community')
   // Generation state lives here (not in <Generate>) so it survives navigating away and back — and,
   // via a jobId in localStorage + polling, a full page reload too (see migration/video-generation.md).
-  const [genStatus, setGenStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
+  const [genStatus, setGenStatus] = useState<'idle' | 'working' | 'stopping' | 'done' | 'error'>('idle')
   const [genMessage, setGenMessage] = useState('')
   const pollRef = useRef<number | null>(null)
   const jobRef = useRef<string | null>(null)
@@ -97,30 +97,34 @@ export default function App() {
             setGenMessage('Saved to the community feed.')
             localStorage.removeItem('gb_gen')
             stopPoll()
+            showToast('Your video is in the community feed.')
           } else if (d.status === 'error') {
             setGenStatus('error')
             setGenMessage(d.error ?? 'Generation failed')
             localStorage.removeItem('gb_gen')
             stopPoll()
+            showToast(d.error ?? 'Generation failed.')
           } else if (d.status === 'canceled') {
             setGenStatus('idle')
             setGenMessage('')
             localStorage.removeItem('gb_gen')
             stopPoll()
+            showToast('Generation stopped.')
           } else if (d.status === 'unknown' && Date.now() - startedAt > 20000) {
             // No record after the grace window — the server likely restarted.
             setGenStatus('error')
             setGenMessage('Generation status unknown (the server may have restarted). Check the community feed.')
             localStorage.removeItem('gb_gen')
             stopPoll()
+            showToast('Generation status unknown — check the community feed.')
           }
-          // running, or 'unknown' within the grace window (job not registered yet): keep polling.
+          // running / stopping / 'unknown' within the grace window: keep polling.
         } catch {
           /* transient — keep polling */
         }
-      }, 4000)
+      }, 3000)
     },
-    [stopPoll],
+    [stopPoll, showToast],
   )
 
   // Resume a generation started before a reload — but only if it belongs to the current user
@@ -160,10 +164,10 @@ export default function App() {
 
   async function stopGenerate() {
     const jobId = jobRef.current
-    stopPoll()
-    setGenStatus('idle')
-    setGenMessage('')
-    localStorage.removeItem('gb_gen')
+    // Show "stopping" immediately, but let the poll flip us to idle when the server reports the job
+    // canceled — so the UI is driven by the actual job state (not a possibly-stale local update).
+    setGenStatus('stopping')
+    setGenMessage('Stopping…')
     if (jobId) {
       try {
         await fetch(`/api/generate/jobs/${jobId}/stop`, { method: 'POST', credentials: 'same-origin' })
@@ -980,7 +984,7 @@ function Generate({
   onDone,
 }: {
   me: Me | null
-  status: 'idle' | 'working' | 'done' | 'error'
+  status: 'idle' | 'working' | 'stopping' | 'done' | 'error'
   message: string
   onGenerate: (body: Record<string, unknown>) => void
   onStop: () => void
@@ -995,7 +999,7 @@ function Generate({
   const [voices, setVoices] = useState<{ id: string; name: string; description: string }[]>([])
   const [voiceId, setVoiceId] = useState('')
 
-  const busy = status === 'working'
+  const busy = status === 'working' || status === 'stopping'
 
   // Load narrator voices the first time narration is enabled.
   useEffect(() => {
@@ -1086,9 +1090,13 @@ function Generate({
             disabled={busy}
           />
         )}
-        {busy ? (
+        {status === 'working' ? (
           <button type="button" className="delete-btn-video" onClick={onStop}>
             Stop generating
+          </button>
+        ) : status === 'stopping' ? (
+          <button type="button" className="delete-btn-video" disabled>
+            Stopping…
           </button>
         ) : (
           <button type="submit" disabled={!prompt.trim()}>
@@ -1096,12 +1104,13 @@ function Generate({
           </button>
         )}
       </form>
-      {busy && (
+      {status === 'working' && (
         <p className="comment-muted">
           Generating{voice ? ' + narration' : ''}{music ? ' + music' : ''}… this can take a few minutes. You can leave
           this page — it keeps running, and the status stays here.
         </p>
       )}
+      {status === 'stopping' && <p className="comment-muted">Stopping the generation…</p>}
       {status === 'done' && (
         <p style={{ color: '#4ade80' }}>
           {message} <button onClick={onDone}>View in community</button>
