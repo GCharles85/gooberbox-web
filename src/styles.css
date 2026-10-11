@@ -322,3 +322,7 @@ select option { background: #16161f; color: var(--text); }
   box-shadow: var(--shadow);
   backdrop-filter: blur(8px);
 }
+
+/* --- message user search hits --- */
+.messenger .convo-row.search-hit { display: flex; justify-content: space-between; align-items: center; }
+.messenger .search-hit-label { font-size: 11px; color: var(--accent); opacity: 0.85; }

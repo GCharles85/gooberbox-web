@@ -195,12 +195,15 @@ export default function App() {
     return () => clearInterval(id)
   }, [me, loadConvos])
 
+  // Read-state is per account (same browser can host multiple accounts), so key it by username.
+  const seenKey = me?.username ? `gb_seen:${me.username}` : null
+
   // A conversation is unread if its latest message is from the other person and newer than last seen.
   const unread = useMemo(() => {
     void seenBump // recompute when seen changes
     let seen: Record<string, number> = {}
     try {
-      seen = JSON.parse(localStorage.getItem('gb_seen') ?? '{}')
+      seen = seenKey ? JSON.parse(localStorage.getItem(seenKey) ?? '{}') : {}
     } catch {
       seen = {}
     }
@@ -211,20 +214,24 @@ export default function App() {
       }
     }
     return set
-  }, [convos, me, seenBump])
+  }, [convos, me, seenBump, seenKey])
 
-  const markRead = useCallback((conversationId: number, lastMessageId: number) => {
-    try {
-      const seen: Record<string, number> = JSON.parse(localStorage.getItem('gb_seen') ?? '{}')
-      if ((seen[conversationId] ?? 0) < lastMessageId) {
-        seen[conversationId] = lastMessageId
-        localStorage.setItem('gb_seen', JSON.stringify(seen))
-        setSeenBump((b) => b + 1)
+  const markRead = useCallback(
+    (conversationId: number, lastMessageId: number) => {
+      if (!seenKey) return
+      try {
+        const seen: Record<string, number> = JSON.parse(localStorage.getItem(seenKey) ?? '{}')
+        if ((seen[conversationId] ?? 0) < lastMessageId) {
+          seen[conversationId] = lastMessageId
+          localStorage.setItem(seenKey, JSON.stringify(seen))
+          setSeenBump((b) => b + 1)
+        }
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
-    }
-  }, [])
+    },
+    [seenKey],
+  )
 
   return (
     <>
@@ -820,6 +827,7 @@ function Messages({
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [text, setText] = useState('')
   const [newUser, setNewUser] = useState('')
+  const [searchResults, setSearchResults] = useState<string[] | null>(null) // null = not searched yet
   const lastIdRef = useRef(0)
 
   const isDraft = selected != null && selected.conversationId === 0
@@ -902,12 +910,24 @@ function Messages({
     onRead(m.conversationId, m.messageId)
   }
 
-  function startDraft(e: React.FormEvent) {
+  async function search(e: React.FormEvent) {
     e.preventDefault()
-    const u = newUser.trim()
-    if (!u) return
+    const q = newUser.trim()
+    if (q.length < 2) return
+    try {
+      const r = await fetch(`/api/users/search?term=${encodeURIComponent(q)}`, { credentials: 'same-origin' })
+      const d = r.ok ? await r.json() : []
+      setSearchResults(Array.isArray(d) ? d : [])
+    } catch {
+      setSearchResults([])
+    }
+  }
+
+  // Open a chat with a searched user (a draft; the conversation is created on the first message).
+  function openDraft(username: string) {
     setNewUser('')
-    setSelected({ conversationId: 0, participant: u, lastMessageTime: '' })
+    setSearchResults(null)
+    setSelected({ conversationId: 0, participant: username, lastMessageTime: '' })
   }
 
   if (!me?.username) {
@@ -921,16 +941,34 @@ function Messages({
   return (
     <div className="messenger">
       <aside className="convo-list">
-        <form onSubmit={startDraft} className="new-convo">
-          <input placeholder="New chat: username…" value={newUser} onChange={(e) => setNewUser(e.target.value)} />
-          <button type="submit">Start</button>
+        <form onSubmit={search} className="new-convo">
+          <input
+            placeholder="Search users…"
+            value={newUser}
+            onChange={(e) => {
+              setNewUser(e.target.value)
+              setSearchResults(null)
+            }}
+          />
+          <button type="submit">Search</button>
         </form>
+        {searchResults !== null &&
+          (searchResults.length === 0 ? (
+            <p className="comment-muted" style={{ padding: 8 }}>No user found.</p>
+          ) : (
+            searchResults.map((u) => (
+              <div key={u} className="convo-row search-hit" onClick={() => openDraft(u)}>
+                <span className="convo-name">{u}</span>
+                <span className="search-hit-label">Start chat</span>
+              </div>
+            ))
+          ))}
         {isDraft && (
           <div className="convo-row active">
             <span className="convo-name">{selected!.participant}</span>
           </div>
         )}
-        {convos.length === 0 && !isDraft && (
+        {convos.length === 0 && !isDraft && searchResults === null && (
           <p className="comment-muted" style={{ padding: 8 }}>No conversations yet.</p>
         )}
         {convos.map((c) => (
