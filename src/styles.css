@@ -156,6 +156,7 @@ nav .nav-link { color: var(--muted); font-weight: 600; padding: 8px 6px; font-si
 .scroll-container {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-items: start; /* don't stretch cards to the tallest in the row (expanding comments won't stretch neighbors) */
   gap: 22px;
   max-width: 1200px;
   margin: 8px auto 60px;
@@ -268,3 +269,38 @@ nav .nav-link { color: var(--muted); font-weight: 600; padding: 8px 6px; font-si
   opacity: 0.85;
 }
 .scroll-item .unavailable-msg { color: var(--muted); font-weight: 600; padding: 12px; }
+
+/* --- select (narrator picker) matches inputs --- */
+select {
+  font-family: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 14px;
+  outline: none;
+}
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.25); }
+select option { background: #16161f; color: var(--text); }
+
+/* --- unread message hints --- */
+.unread-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 8px rgba(255, 77, 141, 0.7);
+  vertical-align: middle;
+}
+.messenger .convo-name.unread { font-weight: 800; color: var(--text); }
+.messenger .convo-name.unread::after {
+  content: "";
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  vertical-align: middle;
+}

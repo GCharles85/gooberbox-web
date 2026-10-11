@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 type Me = { username: string | null; role: string | null }
-type Convo = { conversationId: number; participant: string; lastMessageTime: string }
+type Convo = {
+  conversationId: number
+  participant: string
+  lastMessageTime: string
+  lastMessageId?: number
+  lastSender?: string
+}
 type Msg = { messageId: number; content: string | null; sender: string; unixSeconds: number }
 type FeedItem = {
   fileId: string
@@ -23,6 +29,9 @@ export default function App() {
   const [genMessage, setGenMessage] = useState('')
   const pollRef = useRef<number | null>(null)
   const jobRef = useRef<string | null>(null)
+  // Conversations live here so the nav can show an unread badge even when the Messages page is closed.
+  const [convos, setConvos] = useState<Convo[]>([])
+  const [seenBump, setSeenBump] = useState(0)
 
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -33,6 +42,11 @@ export default function App() {
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+    // Don't carry a generation indicator across accounts on the same browser.
+    stopPoll()
+    localStorage.removeItem('gb_gen')
+    setGenStatus('idle')
+    setGenMessage('')
     setMe(null)
     setView('community')
   }
@@ -41,6 +55,10 @@ export default function App() {
     if (!confirm('Delete your account? This permanently removes your posts, comments, and messages.')) return
     const r = await fetch('/api/users/me', { method: 'DELETE', credentials: 'same-origin' })
     if (r.ok) {
+      stopPoll()
+      localStorage.removeItem('gb_gen')
+      setGenStatus('idle')
+      setGenMessage('')
       setMe(null)
       setView('community')
       alert('Account deleted.')
@@ -67,7 +85,7 @@ export default function App() {
           const d = await r.json().catch(() => ({ status: 'unknown' }))
           if (d.status === 'done') {
             setGenStatus('done')
-            setGenMessage(`Saved to the feed${d.uploadId ? ` (id ${d.uploadId})` : ''}.`)
+            setGenMessage('Saved to the community feed.')
             localStorage.removeItem('gb_gen')
             stopPoll()
           } else if (d.status === 'error') {
@@ -96,25 +114,29 @@ export default function App() {
     [stopPoll],
   )
 
-  // Resume a generation started before a reload.
+  // Resume a generation started before a reload — but only if it belongs to the current user
+  // (don't surface another account's job on a shared browser).
   useEffect(() => {
     const raw = localStorage.getItem('gb_gen')
     if (!raw) return
     try {
-      const { jobId, startedAt } = JSON.parse(raw)
-      if (jobId) {
+      const { jobId, startedAt, username } = JSON.parse(raw)
+      if (!jobId || !me) return // wait until we know who's logged in
+      if (username === me.username) {
         setGenStatus('working')
         startPoll(jobId, startedAt ?? Date.now())
+      } else {
+        localStorage.removeItem('gb_gen') // a different user's job on this browser
       }
     } catch {
       localStorage.removeItem('gb_gen')
     }
-  }, [startPoll])
+  }, [me, startPoll])
 
   function generate(body: Record<string, unknown>) {
     const jobId = crypto.randomUUID()
     const startedAt = Date.now()
-    localStorage.setItem('gb_gen', JSON.stringify({ jobId, startedAt }))
+    localStorage.setItem('gb_gen', JSON.stringify({ jobId, startedAt, username: me?.username }))
     setGenStatus('working')
     setGenMessage('')
     startPoll(jobId, startedAt)
@@ -142,9 +164,65 @@ export default function App() {
     }
   }
 
+  // Conversations + unread tracking (last-seen message id per conversation, in localStorage).
+  const loadConvos = useCallback(() => {
+    fetch('/api/conversations', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: Convo[]) => setConvos(Array.isArray(d) ? d : []))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!me?.username) {
+      setConvos([])
+      return
+    }
+    loadConvos()
+    const id = window.setInterval(loadConvos, 15000)
+    return () => clearInterval(id)
+  }, [me, loadConvos])
+
+  // A conversation is unread if its latest message is from the other person and newer than last seen.
+  const unread = useMemo(() => {
+    void seenBump // recompute when seen changes
+    let seen: Record<string, number> = {}
+    try {
+      seen = JSON.parse(localStorage.getItem('gb_seen') ?? '{}')
+    } catch {
+      seen = {}
+    }
+    const set = new Set<number>()
+    for (const c of convos) {
+      if (c.lastSender && c.lastSender !== me?.username && (c.lastMessageId ?? 0) > (seen[c.conversationId] ?? 0)) {
+        set.add(c.conversationId)
+      }
+    }
+    return set
+  }, [convos, me, seenBump])
+
+  const markRead = useCallback((conversationId: number, lastMessageId: number) => {
+    try {
+      const seen: Record<string, number> = JSON.parse(localStorage.getItem('gb_seen') ?? '{}')
+      if ((seen[conversationId] ?? 0) < lastMessageId) {
+        seen[conversationId] = lastMessageId
+        localStorage.setItem('gb_seen', JSON.stringify(seen))
+        setSeenBump((b) => b + 1)
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
   return (
     <>
-      <Nav me={me} view={view} onNavigate={setView} onLogout={logout} onDeleteAccount={deleteAccount} />
+      <Nav
+        me={me}
+        view={view}
+        onNavigate={setView}
+        onLogout={logout}
+        onDeleteAccount={deleteAccount}
+        hasUnread={unread.size > 0}
+      />
       {view === 'login' ? (
         <Login
           onSuccess={(m) => {
@@ -153,7 +231,7 @@ export default function App() {
           }}
         />
       ) : view === 'messages' ? (
-        <Messages me={me} />
+        <Messages me={me} convos={convos} reloadConvos={loadConvos} unread={unread} onRead={markRead} />
       ) : view === 'upload' ? (
         <Generate
           me={me}
@@ -176,12 +254,14 @@ function Nav({
   onNavigate,
   onLogout,
   onDeleteAccount,
+  hasUnread,
 }: {
   me: Me | null
   view: View
   onNavigate: (v: View) => void
   onLogout: () => void
   onDeleteAccount: () => void
+  hasUnread: boolean
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -251,6 +331,7 @@ function Nav({
             }}
           >
             Messages
+            {me?.username && hasUnread && <span className="unread-dot" title="New messages" />}
           </a>
         </li>
         {me?.username && (
@@ -501,7 +582,7 @@ function FeedCard({
   if (unavailable) {
     return (
       <div className="scroll-item unavailable">
-        <div className="unavailable-msg">🚫 This video is no longer available.</div>
+        <div className="unavailable-msg">This video is not available</div>
         <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
       </div>
     )
@@ -708,107 +789,121 @@ function RepliesPanel({ commentId, me }: { commentId: number; me: Me | null }) {
   )
 }
 
-function Messages({ me }: { me: Me | null }) {
-  const [convos, setConvos] = useState<Convo[]>([])
+function Messages({
+  me,
+  convos,
+  reloadConvos,
+  unread,
+  onRead,
+}: {
+  me: Me | null
+  convos: Convo[]
+  reloadConvos: () => void
+  unread: Set<number>
+  onRead: (conversationId: number, lastMessageId: number) => void
+}) {
   const [selected, setSelected] = useState<Convo | null>(null)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [text, setText] = useState('')
   const [newUser, setNewUser] = useState('')
   const lastIdRef = useRef(0)
 
-  const loadConvos = useCallback(() => {
-    fetch('/api/conversations', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d: Convo[]) => setConvos(Array.isArray(d) ? d : []))
-      .catch(() => {})
-  }, [])
+  const isDraft = selected != null && selected.conversationId === 0
 
-  useEffect(() => {
-    if (me?.username) loadConvos()
-  }, [me, loadConvos])
+  function openConvo(c: Convo) {
+    setSelected(c)
+    if (c.conversationId > 0 && c.lastMessageId) onRead(c.conversationId, c.lastMessageId)
+  }
 
-  // Full history on selecting a conversation.
+  // Full history on selecting a real conversation (drafts have no server conversation yet).
   useEffect(() => {
     lastIdRef.current = 0
-    if (!selected) {
+    if (!selected || selected.conversationId === 0) {
       setMsgs([])
       return
     }
+    const convoId = selected.conversationId
     let active = true
-    fetch(`/api/messages?conversationId=${selected.conversationId}`, { credentials: 'same-origin' })
+    fetch(`/api/messages?conversationId=${convoId}`, { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : []))
       .then((d: Msg[]) => {
         if (!active) return
         const arr = Array.isArray(d) ? d : []
         setMsgs(arr)
         lastIdRef.current = arr.length ? arr[arr.length - 1].messageId : 0
+        if (arr.length) onRead(convoId, lastIdRef.current)
       })
       .catch(() => {})
     return () => {
       active = false
     }
-  }, [selected])
+  }, [selected, onRead])
 
-  // Poll for newer messages (afterId) every 3s — the collapsed endpoint's incremental mode.
+  // Poll for newer messages while a conversation is open.
   useEffect(() => {
-    if (!selected) return
+    if (!selected || selected.conversationId === 0) return
+    const convoId = selected.conversationId
     const id = setInterval(() => {
-      fetch(`/api/messages?conversationId=${selected.conversationId}&afterId=${lastIdRef.current}`, {
-        credentials: 'same-origin',
-      })
+      fetch(`/api/messages?conversationId=${convoId}&afterId=${lastIdRef.current}`, { credentials: 'same-origin' })
         .then((r) => (r.ok ? r.json() : []))
         .then((d: Msg[]) => {
           const arr = Array.isArray(d) ? d : []
           if (arr.length) {
             setMsgs((prev) => [...prev, ...arr])
             lastIdRef.current = arr[arr.length - 1].messageId
+            onRead(convoId, lastIdRef.current) // reading an open thread marks it read
           }
         })
         .catch(() => {})
     }, 3000)
     return () => clearInterval(id)
-  }, [selected])
+  }, [selected, onRead])
 
   async function send(e: React.FormEvent) {
     e.preventDefault()
     if (!selected || !text.trim()) return
+    let conversationId = selected.conversationId
+
+    // Draft: only now (on the first message) do we create/find the conversation.
+    if (conversationId === 0) {
+      const cr = await fetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username: selected.participant }),
+      })
+      if (cr.status === 404) {
+        alert('User not found')
+        return
+      }
+      if (!cr.ok) return
+      const c = await cr.json()
+      conversationId = c.conversationId
+      setSelected({ ...selected, conversationId })
+    }
+
     const r = await fetch('/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({
-        conversationId: selected.conversationId,
-        receiverUser: selected.participant,
-        content: text.trim(),
-      }),
+      body: JSON.stringify({ conversationId, receiverUser: selected.participant, content: text.trim() }),
     })
     if (r.ok) {
       const m: Msg = await r.json()
       setMsgs((prev) => [...prev, m])
       lastIdRef.current = m.messageId
       setText('')
-      loadConvos()
+      reloadConvos()
+      onRead(conversationId, m.messageId)
     }
   }
 
-  async function startConvo(e: React.FormEvent) {
+  function startDraft(e: React.FormEvent) {
     e.preventDefault()
     const u = newUser.trim()
     if (!u) return
-    const r = await fetch('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ username: u }),
-    })
-    if (r.ok) {
-      const c = await r.json()
-      setNewUser('')
-      loadConvos()
-      setSelected({ conversationId: c.conversationId, participant: c.username, lastMessageTime: '' })
-    } else if (r.status === 404) {
-      alert('User not found')
-    }
+    setNewUser('')
+    setSelected({ conversationId: 0, participant: u, lastMessageTime: '' })
   }
 
   if (!me?.username) {
@@ -822,18 +917,25 @@ function Messages({ me }: { me: Me | null }) {
   return (
     <div className="messenger">
       <aside className="convo-list">
-        <form onSubmit={startConvo} className="new-convo">
+        <form onSubmit={startDraft} className="new-convo">
           <input placeholder="New chat: username…" value={newUser} onChange={(e) => setNewUser(e.target.value)} />
           <button type="submit">Start</button>
         </form>
-        {convos.length === 0 && <p className="comment-muted" style={{ padding: 8 }}>No conversations yet.</p>}
+        {isDraft && (
+          <div className="convo-row active">
+            <span className="convo-name">{selected!.participant}</span>
+          </div>
+        )}
+        {convos.length === 0 && !isDraft && (
+          <p className="comment-muted" style={{ padding: 8 }}>No conversations yet.</p>
+        )}
         {convos.map((c) => (
           <div
             key={c.conversationId}
             className={`convo-row${selected?.conversationId === c.conversationId ? ' active' : ''}`}
-            onClick={() => setSelected(c)}
+            onClick={() => openConvo(c)}
           >
-            <span className="convo-name">{c.participant}</span>
+            <span className={`convo-name${unread.has(c.conversationId) ? ' unread' : ''}`}>{c.participant}</span>
           </div>
         ))}
       </aside>
@@ -854,6 +956,7 @@ function Messages({ me }: { me: Me | null }) {
                   )}
                 </div>
               ))}
+              {isDraft && <p className="comment-muted" style={{ padding: 8 }}>New conversation — send a message to start.</p>}
             </div>
             <form onSubmit={send} className="thread-send">
               <input placeholder="Type a message…" value={text} onChange={(e) => setText(e.target.value)} />
@@ -889,8 +992,19 @@ function Generate({
   const [music, setMusic] = useState(false)
   const [narrationPrompt, setNarrationPrompt] = useState('')
   const [musicPrompt, setMusicPrompt] = useState('')
+  const [voices, setVoices] = useState<{ id: string; name: string }[]>([])
+  const [voiceId, setVoiceId] = useState('')
 
   const busy = status === 'working'
+
+  // Load narrator voices the first time narration is enabled.
+  useEffect(() => {
+    if (!voice || voices.length) return
+    fetch('/api/generate/voices', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setVoices(Array.isArray(d) ? d : []))
+      .catch(() => {})
+  }, [voice, voices.length])
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -900,6 +1014,7 @@ function Generate({
       numScenes,
       voice,
       music,
+      voiceId: voiceId || undefined,
       narrationPrompt: narrationPrompt.trim() || undefined,
       musicPrompt: musicPrompt.trim() || undefined,
     })
@@ -941,12 +1056,24 @@ function Generate({
           <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
         </label>
         {voice && (
-          <input
-            placeholder="Narration guidance (optional) — tone, who speaks, what to emphasize…"
-            value={narrationPrompt}
-            onChange={(e) => setNarrationPrompt(e.target.value)}
-            disabled={busy}
-          />
+          <>
+            <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} disabled={busy}>
+              <option value="">
+                {voices.length ? 'Default narrator (first available)' : 'Default narrator'}
+              </option>
+              {voices.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name || v.id}
+                </option>
+              ))}
+            </select>
+            <input
+              placeholder="Narration guidance (optional) — tone, who speaks, what to emphasize…"
+              value={narrationPrompt}
+              onChange={(e) => setNarrationPrompt(e.target.value)}
+              disabled={busy}
+            />
+          </>
         )}
         <label>
           <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
