@@ -257,3 +257,14 @@ nav .nav-link { color: var(--muted); font-weight: 600; padding: 8px 6px; font-si
   .messenger { flex-direction: column; height: auto; }
   .messenger .convo-list { width: auto; max-height: 180px; border-right: none; border-bottom: 1px solid var(--border); }
 }
+
+/* --- unavailable (deleted) video tombstone --- */
+.scroll-item.unavailable {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 160px;
+  border-style: dashed;
+  opacity: 0.85;
+}
+.scroll-item .unavailable-msg { color: var(--muted); font-weight: 600; padding: 12px; }

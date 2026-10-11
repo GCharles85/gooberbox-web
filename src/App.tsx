@@ -424,6 +424,11 @@ function Community({ me }: { me: Me | null }) {
     else alert('Failed to delete post.')
   }
 
+  // Drop a post from the feed locally (e.g. its video no longer exists) — no server call.
+  function dropItem(fileId: string) {
+    setItems((prev) => prev.filter((it) => it.fileId !== fileId))
+  }
+
   return (
     <>
       <div className="conversations-community">
@@ -462,7 +467,7 @@ function Community({ me }: { me: Me | null }) {
         {loading && <p>Loading…</p>}
         {!loading && shown.length === 0 && <p>No posts yet.</p>}
         {shown.map((item) => (
-          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} />
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} onRemove={dropItem} />
         ))}
       </div>
     </>
@@ -474,19 +479,43 @@ function FeedCard({
   me,
   onToggleLike,
   onDelete,
+  onRemove,
 }: {
   item: FeedItem
   me: Me | null
   onToggleLike: (item: FeedItem) => void
   onDelete: (item: FeedItem) => void
+  onRemove: (fileId: string) => void
 }) {
   const [showComments, setShowComments] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const isOwner = !!me?.username && me.username === item.uploadedBy
+
+  // If the video file is gone (deleted post/account), show a message then drop it from the feed.
+  useEffect(() => {
+    if (!unavailable) return
+    const t = setTimeout(() => onRemove(item.fileId), 5000)
+    return () => clearTimeout(t)
+  }, [unavailable, item.fileId, onRemove])
+
+  if (unavailable) {
+    return (
+      <div className="scroll-item unavailable">
+        <div className="unavailable-msg">🚫 This video is no longer available.</div>
+        <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
+      </div>
+    )
+  }
+
   return (
     <div className="scroll-item">
       <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
       <video controls preload="metadata">
-        <source src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
+        <source
+          src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`}
+          type="video/mp4"
+          onError={() => setUnavailable(true)}
+        />
         Your browser does not support HTML5 video.
       </video>
       <button
