@@ -18,14 +18,6 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [view, setView] = useState<View>('community')
 
-  // Legacy community.php sets this background on <body>; mirror it.
-  useEffect(() => {
-    document.body.style.backgroundImage = 'url(/assets/goober.jpg)'
-    return () => {
-      document.body.style.backgroundImage = ''
-    }
-  }, [])
-
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
@@ -88,6 +80,15 @@ function Nav({
   const [open, setOpen] = useState(false)
   return (
     <nav>
+      <div
+        className="brand"
+        onClick={() => onNavigate('community')}
+        role="button"
+        tabIndex={0}
+      >
+        <img className="brand-logo" src="/assets/goober.jpg" alt="" />
+        <span className="brand-name">GooberBox</span>
+      </div>
       <div className="menu-toggle" onClick={() => setOpen((o) => !o)}>
         ☰
       </div>
@@ -206,10 +207,8 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        <button className="scroll-item-btn" type="submit">
-          Log in
-        </button>
-        {error && <p style={{ color: '#c0392b' }}>{error}</p>}
+        <button type="submit">Log in</button>
+        {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
       </form>
     </div>
   )
@@ -313,8 +312,8 @@ function Community({ me }: { me: Me | null }) {
       </div>
 
       <div className="scroll-container">
-        {loading && <p style={{ color: '#fff' }}>Loading…</p>}
-        {!loading && shown.length === 0 && <p style={{ color: '#fff' }}>No posts yet.</p>}
+        {loading && <p>Loading…</p>}
+        {!loading && shown.length === 0 && <p>No posts yet.</p>}
         {shown.map((item) => (
           <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} />
         ))}
@@ -339,11 +338,10 @@ function FeedCard({
   return (
     <div className="scroll-item">
       <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
-      <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
+      <video controls preload="metadata">
         <source src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
         Your browser does not support HTML5 video.
       </video>
-      <br />
       <button
         className={`like-btn${item.likedByMe ? ' liked' : ''}`}
         onClick={() => onToggleLike(item)}
@@ -747,7 +745,7 @@ function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
           onChange={(e) => setDream(e.target.value)}
           rows={4}
           disabled={busy}
-          style={{ padding: 8, borderRadius: 6, border: '1px solid #ccc', fontSize: 15 }}
+          style={{ fontSize: 15 }}
         />
         <label>
           Scenes (0 = auto):{' '}
@@ -767,7 +765,7 @@ function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
         <label>
           <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
         </label>
-        <button className="scroll-item-btn" type="submit" disabled={busy || !dream.trim()}>
+        <button type="submit" disabled={busy || !dream.trim()}>
           {busy ? 'Generating… (can take a few minutes)' : 'Generate'}
         </button>
       </form>
@@ -777,11 +775,11 @@ function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
         </p>
       )}
       {status === 'done' && (
-        <p style={{ color: '#2e7d32' }}>
-          {message} <button className="scroll-item-btn" onClick={onDone}>View in community</button>
+        <p style={{ color: '#4ade80' }}>
+          {message} <button onClick={onDone}>View in community</button>
         </p>
       )}
-      {status === 'error' && <p style={{ color: '#c0392b' }}>{message}</p>}
+      {status === 'error' && <p style={{ color: 'var(--accent-2)' }}>{message}</p>}
     </div>
   )
 }
