@@ -1236,3 +1236,10 @@ nav ul li a:hover {
 .comments-panel .comment-actions a.comment-del { color: #c0392b; }
 .comments-panel .replies-panel { margin: 4px 0 6px 16px; padding-left: 8px; border-left: 2px solid #eee; }
 .comments-panel .reply { display: flex; gap: 6px; padding: 3px 0; font-size: 13px; }
+
+/* --- feed uploader caption (migration addition) --- */
+.scroll-item .scroll-item-user { font-size: 13px; color: #555; align-self: flex-start; padding: 2px 4px; font-weight: bold; }
+
+/* --- message timestamp (migration addition) --- */
+.messenger .msg { display: flex; flex-direction: column; gap: 2px; }
+.messenger .msg-time { font-size: 10px; opacity: 0.6; align-self: flex-end; }

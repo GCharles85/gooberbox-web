@@ -219,6 +219,7 @@ function Community({ me }: { me: Me | null }) {
   const [items, setItems] = useState<FeedItem[]>([])
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(true)
+  const [suggestions, setSuggestions] = useState<string[]>([])
 
   useEffect(() => {
     fetch('/api/items', { credentials: 'same-origin' })
@@ -227,6 +228,22 @@ function Community({ me }: { me: Me | null }) {
       .catch(() => setItems([]))
       .finally(() => setLoading(false))
   }, [])
+
+  // Username autocomplete via the migrated search_users endpoint (auth required).
+  useEffect(() => {
+    const term = filter.trim()
+    if (term.length < 2) {
+      setSuggestions([])
+      return
+    }
+    const id = setTimeout(() => {
+      fetch(`/api/users/search?term=${encodeURIComponent(term)}`, { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((d: string[]) => setSuggestions(Array.isArray(d) ? d : []))
+        .catch(() => setSuggestions([]))
+    }, 250)
+    return () => clearTimeout(id)
+  }, [filter])
 
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase()
@@ -273,9 +290,25 @@ function Community({ me }: { me: Me | null }) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <button id="searchBtn" style={{ marginLeft: 5 }}>
-            Search
-          </button>
+          {filter && (
+            <button id="searchBtn" style={{ marginLeft: 5 }} onClick={() => setFilter('')}>
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="search-results">
+          {suggestions.map((u) => (
+            <div
+              key={u}
+              className="user-result"
+              onClick={() => {
+                setFilter(u)
+                setSuggestions([])
+              }}
+            >
+              {u}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -305,6 +338,7 @@ function FeedCard({
   const isOwner = !!me?.username && me.username === item.uploadedBy
   return (
     <div className="scroll-item">
+      <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
       <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
         <source src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`} type="video/mp4" />
         Your browser does not support HTML5 video.
@@ -639,6 +673,11 @@ function Messages({ me }: { me: Me | null }) {
               {msgs.map((m) => (
                 <div key={m.messageId} className={`msg${m.sender === me.username ? ' mine' : ''}`}>
                   <span className="msg-content">{m.content}</span>
+                  {m.unixSeconds > 0 && (
+                    <span className="msg-time">
+                      {new Date(m.unixSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
