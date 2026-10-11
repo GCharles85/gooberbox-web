@@ -285,37 +285,76 @@ function Nav({
 }
 
 function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const isRegister = mode === 'register'
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (!username.trim() || !password) return
     setError('')
-    const r = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ username, password }),
-    })
-    if (r.ok) onSuccess(await r.json())
-    else setError((await r.json().catch(() => ({})))?.error ?? 'Login failed')
+    setBusy(true)
+    try {
+      const r = await fetch(isRegister ? '/api/auth/register' : '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username: username.trim(), password }),
+      })
+      if (r.ok) onSuccess(await r.json())
+      else {
+        setError(
+          (await r.json().catch(() => ({})))?.error ?? (isRegister ? 'Registration failed' : 'Login failed'),
+        )
+      }
+    } catch {
+      setError('Network error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto' }}>
-      <h2 style={{ textAlign: 'center' }}>Log in</h2>
+      <h2 style={{ textAlign: 'center' }}>{isRegister ? 'Create account' : 'Log in'}</h2>
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
-        <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+        <input
+          placeholder="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          autoComplete="username"
+          disabled={busy}
+        />
         <input
           type="password"
           placeholder="Password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          autoComplete={isRegister ? 'new-password' : 'current-password'}
+          disabled={busy}
         />
-        <button type="submit">Log in</button>
+        <button type="submit" disabled={busy || !username.trim() || !password}>
+          {isRegister ? 'Create account' : 'Log in'}
+        </button>
         {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
       </form>
+      <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
+        {isRegister ? 'Already have an account? ' : 'New here? '}
+        <a
+          href="#"
+          onClick={(e) => {
+            e.preventDefault()
+            setMode(isRegister ? 'login' : 'register')
+            setError('')
+          }}
+        >
+          {isRegister ? 'Log in' : 'Create an account'}
+        </a>
+      </p>
     </div>
   )
 }
