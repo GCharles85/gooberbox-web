@@ -11,7 +11,8 @@ type FeedItem = {
   likedByMe: boolean
 }
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
-type View = 'community' | 'login' | 'messages'
+type ReplyItem = { id: number; username: string | null; name: string | null; content: string; createdAt: string }
+type View = 'community' | 'login' | 'messages' | 'upload'
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
@@ -38,9 +39,21 @@ export default function App() {
     setView('community')
   }
 
+  async function deleteAccount() {
+    if (!confirm('Delete your account? This permanently removes your posts, comments, and messages.')) return
+    const r = await fetch('/api/users/me', { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) {
+      setMe(null)
+      setView('community')
+      alert('Account deleted.')
+    } else {
+      alert('Failed to delete account.')
+    }
+  }
+
   return (
     <>
-      <Nav me={me} view={view} onNavigate={setView} onLogout={logout} />
+      <Nav me={me} view={view} onNavigate={setView} onLogout={logout} onDeleteAccount={deleteAccount} />
       {view === 'login' ? (
         <Login
           onSuccess={(m) => {
@@ -50,6 +63,8 @@ export default function App() {
         />
       ) : view === 'messages' ? (
         <Messages me={me} />
+      ) : view === 'upload' ? (
+        <Generate me={me} onDone={() => setView('community')} />
       ) : (
         <Community me={me} />
       )}
@@ -62,11 +77,13 @@ function Nav({
   view,
   onNavigate,
   onLogout,
+  onDeleteAccount,
 }: {
   me: Me | null
   view: View
   onNavigate: (v: View) => void
   onLogout: () => void
+  onDeleteAccount: () => void
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -106,7 +123,14 @@ function Nav({
           </a>
         </li>
         <li>
-          <a href="#" onClick={(e) => e.preventDefault()}>
+          <a
+            href="#"
+            className={view === 'upload' ? 'active' : ''}
+            onClick={(e) => {
+              e.preventDefault()
+              onNavigate(me?.username ? 'upload' : 'login')
+            }}
+          >
             Upload
           </a>
         </li>
@@ -133,6 +157,19 @@ function Nav({
             >
               Logout
             </a>
+          </li>
+        )}
+        {me?.username && (
+          <li className="delete-btn-nav">
+            <button
+              style={{ fontWeight: 'bold', fontSize: 14 }}
+              onClick={(e) => {
+                e.preventDefault()
+                onDeleteAccount()
+              }}
+            >
+              Delete Account?
+            </button>
           </li>
         )}
       </ul>
@@ -214,6 +251,16 @@ function Community({ me }: { me: Me | null }) {
     )
   }
 
+  async function deletePost(item: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    })
+    if (r.ok) setItems((prev) => prev.filter((it) => it.fileId !== item.fileId))
+    else alert('Failed to delete post.')
+  }
+
   return (
     <>
       <div className="conversations-community">
@@ -236,7 +283,7 @@ function Community({ me }: { me: Me | null }) {
         {loading && <p style={{ color: '#fff' }}>Loading…</p>}
         {!loading && shown.length === 0 && <p style={{ color: '#fff' }}>No posts yet.</p>}
         {shown.map((item) => (
-          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} />
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} />
         ))}
       </div>
     </>
@@ -247,12 +294,15 @@ function FeedCard({
   item,
   me,
   onToggleLike,
+  onDelete,
 }: {
   item: FeedItem
   me: Me | null
   onToggleLike: (item: FeedItem) => void
+  onDelete: (item: FeedItem) => void
 }) {
   const [showComments, setShowComments] = useState(false)
+  const isOwner = !!me?.username && me.username === item.uploadedBy
   return (
     <div className="scroll-item">
       <video controls width="100%" height="100%" style={{ objectFit: 'contain', flex: 1 }} preload="metadata">
@@ -290,6 +340,11 @@ function FeedCard({
       >
         {showComments ? 'Hide comments' : 'See what people think'}
       </a>
+      {isOwner && (
+        <button className="delete-btn-video" style={{ flex: 1 }} onClick={() => onDelete(item)}>
+          Delete
+        </button>
+      )}
       {showComments && <CommentsPanel fileId={item.fileId} me={me} />}
     </div>
   )
@@ -331,15 +386,19 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
     }
   }
 
+  async function deleteComment(id: number) {
+    if (!confirm('Delete this comment?')) return
+    const r = await fetch(`/api/comments/${id}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) setComments((prev) => prev.filter((c) => c.id !== id))
+    else alert('Failed to delete comment.')
+  }
+
   return (
     <div className="comments-panel">
       {loading && <p className="comment-muted">Loading comments…</p>}
       {!loading && comments.length === 0 && <p className="comment-muted">No comments yet.</p>}
       {comments.map((c) => (
-        <div className="comment" key={c.id}>
-          <span className="comment-user">{c.username ?? 'anon'}</span>
-          <span className="comment-body">{c.content}</span>
-        </div>
+        <CommentRow key={c.id} comment={c} me={me} onDelete={deleteComment} />
       ))}
       {me?.username ? (
         <form onSubmit={submit} className="comment-form">
@@ -355,6 +414,87 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
         </form>
       ) : (
         <p className="comment-muted">Log in to comment.</p>
+      )}
+    </div>
+  )
+}
+
+function CommentRow({
+  comment,
+  me,
+  onDelete,
+}: {
+  comment: CommentItem
+  me: Me | null
+  onDelete: (id: number) => void
+}) {
+  const [showReplies, setShowReplies] = useState(false)
+  const canDelete = !!me?.username && me.username === comment.username
+  return (
+    <div className="comment">
+      <div className="comment-head">
+        <span className="comment-user">{comment.username ?? 'anon'}</span>
+        <span className="comment-body">{comment.content}</span>
+      </div>
+      <div className="comment-actions">
+        <a href="#" onClick={(e) => { e.preventDefault(); setShowReplies((s) => !s) }}>
+          {showReplies ? 'Hide replies' : 'Replies'}
+        </a>
+        {canDelete && (
+          <a href="#" className="comment-del" onClick={(e) => { e.preventDefault(); onDelete(comment.id) }}>
+            Delete
+          </a>
+        )}
+      </div>
+      {showReplies && <RepliesPanel commentId={comment.id} me={me} />}
+    </div>
+  )
+}
+
+function RepliesPanel({ commentId, me }: { commentId: number; me: Me | null }) {
+  const [replies, setReplies] = useState<ReplyItem[]>([])
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    fetch(`/api/comments/${commentId}/replies`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: ReplyItem[]) => setReplies(Array.isArray(d) ? d : []))
+      .catch(() => setReplies([]))
+      .finally(() => setLoading(false))
+  }, [commentId])
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    const content = text.trim()
+    if (!content) return
+    const r = await fetch(`/api/comments/${commentId}/replies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ content }),
+    })
+    if (r.ok) {
+      const data = await r.json()
+      setReplies((prev) => [...prev, data.reply])
+      setText('')
+    }
+  }
+
+  return (
+    <div className="replies-panel">
+      {loading && <p className="comment-muted">Loading…</p>}
+      {replies.map((r) => (
+        <div className="reply" key={r.id}>
+          <span className="comment-user">{r.username ?? r.name ?? 'anon'}</span>
+          <span className="comment-body">{r.content}</span>
+        </div>
+      ))}
+      {me?.username && (
+        <form onSubmit={submit} className="comment-form">
+          <input placeholder="Reply…" value={text} onChange={(e) => setText(e.target.value)} />
+          <button type="submit" disabled={!text.trim()}>Reply</button>
+        </form>
       )}
     </div>
   )
@@ -511,6 +651,98 @@ function Messages({ me }: { me: Me | null }) {
           </>
         )}
       </section>
+    </div>
+  )
+}
+
+function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
+  const [dream, setDream] = useState('')
+  const [numScenes, setNumScenes] = useState(0)
+  const [voice, setVoice] = useState(false)
+  const [music, setMusic] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
+  const [message, setMessage] = useState('')
+
+  async function generate(e: React.FormEvent) {
+    e.preventDefault()
+    if (!dream.trim()) return
+    setStatus('working')
+    setMessage('')
+    try {
+      const r = await fetch('/api/generate/video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ dream: dream.trim(), numScenes, voice, music, save: true }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (r.ok) {
+        setStatus('done')
+        setMessage(`Saved to the feed (id ${data.uploadId}).`)
+      } else {
+        setStatus('error')
+        setMessage(data.error ?? 'Generation failed')
+      }
+    } catch {
+      setStatus('error')
+      setMessage('Network error')
+    }
+  }
+
+  if (!me?.username) {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16 }}>
+        <p>Log in to create dreams.</p>
+      </div>
+    )
+  }
+
+  const busy = status === 'working'
+  return (
+    <div className="conversations-community" style={{ maxWidth: 560, margin: '2rem auto', padding: 16 }}>
+      <h2>Generate a dream video</h2>
+      <form onSubmit={generate} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <textarea
+          placeholder="Describe your dream…"
+          value={dream}
+          onChange={(e) => setDream(e.target.value)}
+          rows={4}
+          disabled={busy}
+          style={{ padding: 8, borderRadius: 6, border: '1px solid #ccc', fontSize: 15 }}
+        />
+        <label>
+          Scenes (0 = auto):{' '}
+          <input
+            type="number"
+            min={0}
+            max={8}
+            value={numScenes}
+            onChange={(e) => setNumScenes(Number(e.target.value))}
+            style={{ width: 60 }}
+            disabled={busy}
+          />
+        </label>
+        <label>
+          <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
+        </label>
+        <label>
+          <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
+        </label>
+        <button className="scroll-item-btn" type="submit" disabled={busy || !dream.trim()}>
+          {busy ? 'Generating… (can take a few minutes)' : 'Generate'}
+        </button>
+      </form>
+      {busy && (
+        <p className="comment-muted">
+          Hang tight — generating scenes, images{voice ? ', narration' : ''}{music ? ', music' : ''}, and stitching the video.
+        </p>
+      )}
+      {status === 'done' && (
+        <p style={{ color: '#2e7d32' }}>
+          {message} <button className="scroll-item-btn" onClick={onDone}>View in community</button>
+        </p>
+      )}
+      {status === 'error' && <p style={{ color: '#c0392b' }}>{message}</p>}
     </div>
   )
 }

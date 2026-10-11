@@ -1228,3 +1228,11 @@ nav ul li a:hover {
 .messenger .thread-send button { padding: 8px 16px; border: none; border-radius: 8px; background: #646cff; color: #fff; cursor: pointer; }
 .messenger .thread-send button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 600px) { .messenger { flex-direction: column; height: auto; } .messenger .convo-list { width: auto; max-height: 180px; } }
+
+/* --- comment actions + replies (migration addition) --- */
+.comments-panel .comment-head { display: flex; gap: 6px; }
+.comments-panel .comment-actions { display: flex; gap: 12px; margin: 2px 0 2px 4px; }
+.comments-panel .comment-actions a { font-size: 12px; color: #646cff; text-decoration: none; }
+.comments-panel .comment-actions a.comment-del { color: #c0392b; }
+.comments-panel .replies-panel { margin: 4px 0 6px 16px; padding-left: 8px; border-left: 2px solid #eee; }
+.comments-panel .reply { display: flex; gap: 6px; padding: 3px 0; font-size: 13px; }
