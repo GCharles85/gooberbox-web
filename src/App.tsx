@@ -17,6 +17,10 @@ type View = 'community' | 'login' | 'messages' | 'upload'
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [view, setView] = useState<View>('community')
+  // Generation state lives here (not in <Generate>) so it survives navigating away and back.
+  const [genStatus, setGenStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
+  const [genMessage, setGenMessage] = useState('')
+  const genController = useRef<AbortController | null>(null)
 
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -43,6 +47,44 @@ export default function App() {
     }
   }
 
+  async function generate(body: Record<string, unknown>) {
+    setGenStatus('working')
+    setGenMessage('')
+    const controller = new AbortController()
+    genController.current = controller
+    try {
+      const r = await fetch('/api/generate/video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        signal: controller.signal,
+        body: JSON.stringify({ ...body, save: true }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (r.ok) {
+        setGenStatus('done')
+        setGenMessage(`Saved to the feed (id ${data.uploadId}).`)
+      } else {
+        setGenStatus('error')
+        setGenMessage(data.error ?? 'Generation failed')
+      }
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') {
+        setGenStatus('idle')
+        setGenMessage('')
+      } else {
+        setGenStatus('error')
+        setGenMessage('Network error')
+      }
+    } finally {
+      genController.current = null
+    }
+  }
+
+  function stopGenerate() {
+    genController.current?.abort()
+  }
+
   return (
     <>
       <Nav me={me} view={view} onNavigate={setView} onLogout={logout} onDeleteAccount={deleteAccount} />
@@ -56,7 +98,14 @@ export default function App() {
       ) : view === 'messages' ? (
         <Messages me={me} />
       ) : view === 'upload' ? (
-        <Generate me={me} onDone={() => setView('community')} />
+        <Generate
+          me={me}
+          status={genStatus}
+          message={genMessage}
+          onGenerate={generate}
+          onStop={stopGenerate}
+          onDone={() => setView('community')}
+        />
       ) : (
         <Community me={me} />
       )}
@@ -692,57 +741,59 @@ function Messages({ me }: { me: Me | null }) {
   )
 }
 
-function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
-  const [dream, setDream] = useState('')
+function Generate({
+  me,
+  status,
+  message,
+  onGenerate,
+  onStop,
+  onDone,
+}: {
+  me: Me | null
+  status: 'idle' | 'working' | 'done' | 'error'
+  message: string
+  onGenerate: (body: Record<string, unknown>) => void
+  onStop: () => void
+  onDone: () => void
+}) {
+  const [prompt, setPrompt] = useState('')
   const [numScenes, setNumScenes] = useState(0)
   const [voice, setVoice] = useState(false)
   const [music, setMusic] = useState(false)
-  const [status, setStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
-  const [message, setMessage] = useState('')
+  const [narrationPrompt, setNarrationPrompt] = useState('')
+  const [musicPrompt, setMusicPrompt] = useState('')
 
-  async function generate(e: React.FormEvent) {
+  const busy = status === 'working'
+
+  function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (!dream.trim()) return
-    setStatus('working')
-    setMessage('')
-    try {
-      const r = await fetch('/api/generate/video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ dream: dream.trim(), numScenes, voice, music, save: true }),
-      })
-      const data = await r.json().catch(() => ({}))
-      if (r.ok) {
-        setStatus('done')
-        setMessage(`Saved to the feed (id ${data.uploadId}).`)
-      } else {
-        setStatus('error')
-        setMessage(data.error ?? 'Generation failed')
-      }
-    } catch {
-      setStatus('error')
-      setMessage('Network error')
-    }
+    if (!prompt.trim()) return
+    onGenerate({
+      prompt: prompt.trim(),
+      numScenes,
+      voice,
+      music,
+      narrationPrompt: narrationPrompt.trim() || undefined,
+      musicPrompt: musicPrompt.trim() || undefined,
+    })
   }
 
   if (!me?.username) {
     return (
       <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16 }}>
-        <p>Log in to create dreams.</p>
+        <p>Log in to create videos.</p>
       </div>
     )
   }
 
-  const busy = status === 'working'
   return (
     <div className="conversations-community" style={{ maxWidth: 560, margin: '2rem auto', padding: 16 }}>
-      <h2>Generate a dream video</h2>
-      <form onSubmit={generate} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <h2>Generate a video</h2>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <textarea
-          placeholder="Describe your dream…"
-          value={dream}
-          onChange={(e) => setDream(e.target.value)}
+          placeholder="Enter a prompt for your video…"
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
           rows={4}
           disabled={busy}
           style={{ fontSize: 15 }}
@@ -762,16 +813,39 @@ function Generate({ me, onDone }: { me: Me | null; onDone: () => void }) {
         <label>
           <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
         </label>
+        {voice && (
+          <input
+            placeholder="Narration guidance (optional) — tone, who speaks, what to emphasize…"
+            value={narrationPrompt}
+            onChange={(e) => setNarrationPrompt(e.target.value)}
+            disabled={busy}
+          />
+        )}
         <label>
           <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
         </label>
-        <button type="submit" disabled={busy || !dream.trim()}>
-          {busy ? 'Generating… (can take a few minutes)' : 'Generate'}
-        </button>
+        {music && (
+          <input
+            placeholder="Describe the music (optional) — e.g. dreamy ambient synth, upbeat lo-fi…"
+            value={musicPrompt}
+            onChange={(e) => setMusicPrompt(e.target.value)}
+            disabled={busy}
+          />
+        )}
+        {busy ? (
+          <button type="button" className="delete-btn-video" onClick={onStop}>
+            Stop generating
+          </button>
+        ) : (
+          <button type="submit" disabled={!prompt.trim()}>
+            Generate
+          </button>
+        )}
       </form>
       {busy && (
         <p className="comment-muted">
-          Hang tight — generating scenes, images{voice ? ', narration' : ''}{music ? ', music' : ''}, and stitching the video.
+          Generating{voice ? ' + narration' : ''}{music ? ' + music' : ''}… this can take a few minutes. You can leave
+          this page — it keeps running, and the status stays here.
         </p>
       )}
       {status === 'done' && (
