@@ -304,3 +304,21 @@ select option { background: #16161f; color: var(--text); }
   background: var(--accent-2);
   vertical-align: middle;
 }
+
+/* --- toast --- */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  padding: 10px 18px;
+  background: rgba(18, 18, 28, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+}

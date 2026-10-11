@@ -32,6 +32,14 @@ export default function App() {
   // Conversations live here so the nav can show an unread badge even when the Messages page is closed.
   const [convos, setConvos] = useState<Convo[]>([])
   const [seenBump, setSeenBump] = useState(0)
+  const [toast, setToast] = useState('')
+  const toastRef = useRef<number | null>(null)
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg)
+    if (toastRef.current) clearTimeout(toastRef.current)
+    toastRef.current = window.setTimeout(() => setToast(''), 3000)
+  }, [])
 
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -42,13 +50,14 @@ export default function App() {
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
-    // Don't carry a generation indicator across accounts on the same browser.
+    // Reset the generation UI, but keep the job record so YOU can resume it after logging back in.
+    // The resume is scoped to the matching username, so a different account won't see it.
     stopPoll()
-    localStorage.removeItem('gb_gen')
     setGenStatus('idle')
     setGenMessage('')
     setMe(null)
     setView('community')
+    showToast('Logged out.')
   }
 
   async function deleteAccount() {
@@ -244,6 +253,7 @@ export default function App() {
       ) : (
         <Community me={me} />
       )}
+      {toast && <div className="toast">{toast}</div>}
     </>
   )
 }
@@ -318,7 +328,7 @@ function Nav({
               onNavigate(me?.username ? 'upload' : 'login')
             }}
           >
-            Upload
+            Generate
           </a>
         </li>
         <li>
@@ -862,40 +872,30 @@ function Messages({
   async function send(e: React.FormEvent) {
     e.preventDefault()
     if (!selected || !text.trim()) return
-    let conversationId = selected.conversationId
-
-    // Draft: only now (on the first message) do we create/find the conversation.
-    if (conversationId === 0) {
-      const cr = await fetch('/api/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ username: selected.participant }),
-      })
-      if (cr.status === 404) {
-        alert('User not found')
-        return
-      }
-      if (!cr.ok) return
-      const c = await cr.json()
-      conversationId = c.conversationId
-      setSelected({ ...selected, conversationId })
-    }
-
+    // conversationId 0 (a draft) tells the server to find-or-create the conversation together with
+    // this first message, so no empty conversation row is ever created.
     const r = await fetch('/api/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ conversationId, receiverUser: selected.participant, content: text.trim() }),
+      body: JSON.stringify({
+        conversationId: selected.conversationId,
+        receiverUser: selected.participant,
+        content: text.trim(),
+      }),
     })
-    if (r.ok) {
-      const m: Msg = await r.json()
-      setMsgs((prev) => [...prev, m])
-      lastIdRef.current = m.messageId
-      setText('')
-      reloadConvos()
-      onRead(conversationId, m.messageId)
+    if (r.status === 404) {
+      alert('User not found')
+      return
     }
+    if (!r.ok) return
+    const m = await r.json() // { messageId, content, sender, unixSeconds, conversationId }
+    if (selected.conversationId === 0) setSelected({ ...selected, conversationId: m.conversationId })
+    setMsgs((prev) => [...prev, { messageId: m.messageId, content: m.content, sender: m.sender, unixSeconds: m.unixSeconds }])
+    lastIdRef.current = m.messageId
+    setText('')
+    reloadConvos()
+    onRead(m.conversationId, m.messageId)
   }
 
   function startDraft(e: React.FormEvent) {
@@ -992,7 +992,7 @@ function Generate({
   const [music, setMusic] = useState(false)
   const [narrationPrompt, setNarrationPrompt] = useState('')
   const [musicPrompt, setMusicPrompt] = useState('')
-  const [voices, setVoices] = useState<{ id: string; name: string }[]>([])
+  const [voices, setVoices] = useState<{ id: string; name: string; description: string }[]>([])
   const [voiceId, setVoiceId] = useState('')
 
   const busy = status === 'working'
@@ -1063,7 +1063,7 @@ function Generate({
               </option>
               {voices.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.name || v.id}
+                  {v.name} — {v.description}
                 </option>
               ))}
             </select>
