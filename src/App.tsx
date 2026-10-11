@@ -17,10 +17,12 @@ type View = 'community' | 'login' | 'messages' | 'upload'
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [view, setView] = useState<View>('community')
-  // Generation state lives here (not in <Generate>) so it survives navigating away and back.
+  // Generation state lives here (not in <Generate>) so it survives navigating away and back — and,
+  // via a jobId in localStorage + polling, a full page reload too (see migration/video-generation.md).
   const [genStatus, setGenStatus] = useState<'idle' | 'working' | 'done' | 'error'>('idle')
   const [genMessage, setGenMessage] = useState('')
-  const genController = useRef<AbortController | null>(null)
+  const pollRef = useRef<number | null>(null)
+  const jobRef = useRef<string | null>(null)
 
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -47,42 +49,97 @@ export default function App() {
     }
   }
 
-  async function generate(body: Record<string, unknown>) {
+  const stopPoll = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+  }, [])
+
+  // Poll a job's status; drives the on-screen state. Source of truth for completion (survives reload).
+  const startPoll = useCallback(
+    (jobId: string, startedAt: number) => {
+      jobRef.current = jobId
+      stopPoll()
+      pollRef.current = window.setInterval(async () => {
+        try {
+          const r = await fetch(`/api/generate/jobs/${jobId}`, { credentials: 'same-origin' })
+          const d = await r.json().catch(() => ({ status: 'unknown' }))
+          if (d.status === 'done') {
+            setGenStatus('done')
+            setGenMessage(`Saved to the feed${d.uploadId ? ` (id ${d.uploadId})` : ''}.`)
+            localStorage.removeItem('gb_gen')
+            stopPoll()
+          } else if (d.status === 'error') {
+            setGenStatus('error')
+            setGenMessage(d.error ?? 'Generation failed')
+            localStorage.removeItem('gb_gen')
+            stopPoll()
+          } else if (d.status === 'canceled') {
+            setGenStatus('idle')
+            setGenMessage('')
+            localStorage.removeItem('gb_gen')
+            stopPoll()
+          } else if (d.status === 'unknown' && Date.now() - startedAt > 20000) {
+            // No record after the grace window — the server likely restarted.
+            setGenStatus('error')
+            setGenMessage('Generation status unknown (the server may have restarted). Check the community feed.')
+            localStorage.removeItem('gb_gen')
+            stopPoll()
+          }
+          // running, or 'unknown' within the grace window (job not registered yet): keep polling.
+        } catch {
+          /* transient — keep polling */
+        }
+      }, 4000)
+    },
+    [stopPoll],
+  )
+
+  // Resume a generation started before a reload.
+  useEffect(() => {
+    const raw = localStorage.getItem('gb_gen')
+    if (!raw) return
+    try {
+      const { jobId, startedAt } = JSON.parse(raw)
+      if (jobId) {
+        setGenStatus('working')
+        startPoll(jobId, startedAt ?? Date.now())
+      }
+    } catch {
+      localStorage.removeItem('gb_gen')
+    }
+  }, [startPoll])
+
+  function generate(body: Record<string, unknown>) {
+    const jobId = crypto.randomUUID()
+    const startedAt = Date.now()
+    localStorage.setItem('gb_gen', JSON.stringify({ jobId, startedAt }))
     setGenStatus('working')
     setGenMessage('')
-    const controller = new AbortController()
-    genController.current = controller
-    try {
-      const r = await fetch('/api/generate/video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        signal: controller.signal,
-        body: JSON.stringify({ ...body, save: true }),
-      })
-      const data = await r.json().catch(() => ({}))
-      if (r.ok) {
-        setGenStatus('done')
-        setGenMessage(`Saved to the feed (id ${data.uploadId}).`)
-      } else {
-        setGenStatus('error')
-        setGenMessage(data.error ?? 'Generation failed')
-      }
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') {
-        setGenStatus('idle')
-        setGenMessage('')
-      } else {
-        setGenStatus('error')
-        setGenMessage('Network error')
-      }
-    } finally {
-      genController.current = null
-    }
+    startPoll(jobId, startedAt)
+    // Fire the generation; the server runs it independent of this connection. Polling is the source of truth.
+    fetch('/api/generate/video', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ ...body, jobId, save: true }),
+    }).catch(() => {})
   }
 
-  function stopGenerate() {
-    genController.current?.abort()
+  async function stopGenerate() {
+    const jobId = jobRef.current
+    stopPoll()
+    setGenStatus('idle')
+    setGenMessage('')
+    localStorage.removeItem('gb_gen')
+    if (jobId) {
+      try {
+        await fetch(`/api/generate/jobs/${jobId}/stop`, { method: 'POST', credentials: 'same-origin' })
+      } catch {
+        /* best effort */
+      }
+    }
   }
 
   return (
