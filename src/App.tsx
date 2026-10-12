@@ -760,12 +760,20 @@ function CommentRow({
           </a>
         )}
       </div>
-      {showReplies && <RepliesPanel commentId={comment.id} me={me} />}
+      {showReplies && <RepliesPanel commentId={comment.id} me={me} commentOwner={comment.username} />}
     </div>
   )
 }
 
-function RepliesPanel({ commentId, me }: { commentId: number; me: Me | null }) {
+function RepliesPanel({
+  commentId,
+  me,
+  commentOwner,
+}: {
+  commentId: number
+  me: Me | null
+  commentOwner: string | null
+}) {
   const [replies, setReplies] = useState<ReplyItem[]>([])
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(true)
@@ -777,6 +785,13 @@ function RepliesPanel({ commentId, me }: { commentId: number; me: Me | null }) {
       .catch(() => setReplies([]))
       .finally(() => setLoading(false))
   }, [commentId])
+
+  async function deleteReply(id: number) {
+    if (!confirm('Delete this reply?')) return
+    const r = await fetch(`/api/comments/${commentId}/replies/${id}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) setReplies((prev) => prev.filter((x) => x.id !== id))
+    else alert('Failed to delete reply.')
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -798,12 +813,27 @@ function RepliesPanel({ commentId, me }: { commentId: number; me: Me | null }) {
   return (
     <div className="replies-panel">
       {loading && <p className="comment-muted">Loading…</p>}
-      {replies.map((r) => (
-        <div className="reply" key={r.id}>
-          <span className="comment-user">{r.username ?? r.name ?? 'anon'}</span>
-          <span className="comment-body">{r.content}</span>
-        </div>
-      ))}
+      {replies.map((r) => {
+        const canDelete = !!me?.username && (me.username === r.username || me.username === commentOwner)
+        return (
+          <div className="reply" key={r.id}>
+            <span className="comment-user">{r.username ?? r.name ?? 'anon'}</span>
+            <span className="comment-body">{r.content}</span>
+            {canDelete && (
+              <a
+                href="#"
+                className="comment-del reply-del"
+                onClick={(e) => {
+                  e.preventDefault()
+                  deleteReply(r.id)
+                }}
+              >
+                Delete
+              </a>
+            )}
+          </div>
+        )
+      })}
       {me?.username && (
         <form onSubmit={submit} className="comment-form">
           <input placeholder="Reply…" value={text} onChange={(e) => setText(e.target.value)} />

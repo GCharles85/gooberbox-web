@@ -326,3 +326,7 @@ select option { background: #16161f; color: var(--text); }
 /* --- message user search hits --- */
 .messenger .convo-row.search-hit { display: flex; justify-content: space-between; align-items: center; }
 .messenger .search-hit-label { font-size: 11px; color: var(--accent); opacity: 0.85; }
+
+/* --- reply delete link --- */
+.comments-panel .reply { align-items: center; }
+.comments-panel .reply .reply-del { margin-left: auto; font-size: 11px; color: var(--accent-2); text-decoration: none; }
