@@ -29,6 +29,9 @@ export default function App() {
   const [genMessage, setGenMessage] = useState('')
   const pollRef = useRef<number | null>(null)
   const jobRef = useRef<string | null>(null)
+  // In-flight generation is tracked per account (a shared browser can host several), keyed by username,
+  // so each user resumes only their own job and logging in as someone else doesn't clobber it.
+  const genKey = me?.username ? `gb_gen:${me.username}` : null
   // Conversations live here so the nav can show an unread badge even when the Messages page is closed.
   const [convos, setConvos] = useState<Convo[]>([])
   const [seenBump, setSeenBump] = useState(0)
@@ -65,7 +68,7 @@ export default function App() {
     const r = await fetch('/api/users/me', { method: 'DELETE', credentials: 'same-origin' })
     if (r.ok) {
       stopPoll()
-      localStorage.removeItem('gb_gen')
+      if (genKey) localStorage.removeItem(genKey)
       setGenStatus('idle')
       setGenMessage('')
       setMe(null)
@@ -85,9 +88,12 @@ export default function App() {
 
   // Poll a job's status; drives the on-screen state. Source of truth for completion (survives reload).
   const startPoll = useCallback(
-    (jobId: string, startedAt: number) => {
+    (jobId: string, startedAt: number, storageKey: string | null) => {
       jobRef.current = jobId
       stopPoll()
+      const clearRecord = () => {
+        if (storageKey) localStorage.removeItem(storageKey)
+      }
       pollRef.current = window.setInterval(async () => {
         try {
           const r = await fetch(`/api/generate/jobs/${jobId}`, { credentials: 'same-origin' })
@@ -95,26 +101,26 @@ export default function App() {
           if (d.status === 'done') {
             setGenStatus('done')
             setGenMessage('Saved to the community feed.')
-            localStorage.removeItem('gb_gen')
+            clearRecord()
             stopPoll()
             showToast('Your video is in the community feed.')
           } else if (d.status === 'error') {
             setGenStatus('error')
             setGenMessage(d.error ?? 'Generation failed')
-            localStorage.removeItem('gb_gen')
+            clearRecord()
             stopPoll()
             showToast(d.error ?? 'Generation failed.')
           } else if (d.status === 'canceled') {
             setGenStatus('idle')
             setGenMessage('')
-            localStorage.removeItem('gb_gen')
+            clearRecord()
             stopPoll()
             showToast('Generation stopped.')
           } else if (d.status === 'unknown' && Date.now() - startedAt > 20000) {
             // No record after the grace window — the server likely restarted.
             setGenStatus('error')
             setGenMessage('Generation status unknown (the server may have restarted). Check the community feed.')
-            localStorage.removeItem('gb_gen')
+            clearRecord()
             stopPoll()
             showToast('Generation status unknown — check the community feed.')
           }
@@ -127,32 +133,30 @@ export default function App() {
     [stopPoll, showToast],
   )
 
-  // Resume a generation started before a reload — but only if it belongs to the current user
-  // (don't surface another account's job on a shared browser).
+  // Resume a generation started before a reload — reads only the current account's key.
   useEffect(() => {
-    const raw = localStorage.getItem('gb_gen')
+    if (!genKey) return
+    const raw = localStorage.getItem(genKey)
     if (!raw) return
     try {
-      const { jobId, startedAt, username } = JSON.parse(raw)
-      if (!jobId || !me) return // wait until we know who's logged in
-      if (username === me.username) {
+      const { jobId, startedAt } = JSON.parse(raw)
+      if (jobId) {
         setGenStatus('working')
-        startPoll(jobId, startedAt ?? Date.now())
-      } else {
-        localStorage.removeItem('gb_gen') // a different user's job on this browser
+        startPoll(jobId, startedAt ?? Date.now(), genKey)
       }
     } catch {
-      localStorage.removeItem('gb_gen')
+      localStorage.removeItem(genKey)
     }
-  }, [me, startPoll])
+  }, [genKey, startPoll])
 
   function generate(body: Record<string, unknown>) {
+    if (!genKey) return
     const jobId = crypto.randomUUID()
     const startedAt = Date.now()
-    localStorage.setItem('gb_gen', JSON.stringify({ jobId, startedAt, username: me?.username }))
+    localStorage.setItem(genKey, JSON.stringify({ jobId, startedAt }))
     setGenStatus('working')
     setGenMessage('')
-    startPoll(jobId, startedAt)
+    startPoll(jobId, startedAt, genKey)
     // Fire the generation; the server runs it independent of this connection. Polling is the source of truth.
     fetch('/api/generate/video', {
       method: 'POST',
