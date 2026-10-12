@@ -18,7 +18,7 @@ type FeedItem = {
 }
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
 type ReplyItem = { id: number; username: string | null; name: string | null; content: string; createdAt: string }
-type View = 'community' | 'login' | 'messages' | 'upload'
+type View = 'community' | 'login' | 'messages' | 'upload' | 'profile'
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null)
@@ -244,7 +244,6 @@ export default function App() {
         view={view}
         onNavigate={setView}
         onLogout={logout}
-        onDeleteAccount={deleteAccount}
         hasUnread={unread.size > 0}
       />
       {view === 'login' ? (
@@ -265,6 +264,8 @@ export default function App() {
           onStop={stopGenerate}
           onDone={() => setView('community')}
         />
+      ) : view === 'profile' ? (
+        <Profile me={me} onDeleteAccount={deleteAccount} />
       ) : (
         <Community me={me} />
       )}
@@ -278,14 +279,12 @@ function Nav({
   view,
   onNavigate,
   onLogout,
-  onDeleteAccount,
   hasUnread,
 }: {
   me: Me | null
   view: View
   onNavigate: (v: View) => void
   onLogout: () => void
-  onDeleteAccount: () => void
   hasUnread: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -363,6 +362,20 @@ function Nav({
           <li>
             <a
               href="#"
+              className={view === 'profile' ? 'active' : ''}
+              onClick={(e) => {
+                e.preventDefault()
+                onNavigate('profile')
+              }}
+            >
+              Profile
+            </a>
+          </li>
+        )}
+        {me?.username && (
+          <li>
+            <a
+              href="#"
               onClick={(e) => {
                 e.preventDefault()
                 onLogout()
@@ -370,19 +383,6 @@ function Nav({
             >
               Logout
             </a>
-          </li>
-        )}
-        {me?.username && (
-          <li className="delete-btn-nav">
-            <button
-              style={{ fontWeight: 'bold', fontSize: 14 }}
-              onClick={(e) => {
-                e.preventDefault()
-                onDeleteAccount()
-              }}
-            >
-              Delete Account?
-            </button>
           </li>
         )}
       </ul>
@@ -1190,5 +1190,91 @@ function Generate({
       )}
       {status === 'error' && <p style={{ color: 'var(--accent-2)' }}>{message}</p>}
     </div>
+  )
+}
+
+// Profile: the signed-in user's own posts only, with total post + like counts, and (moved off the nav)
+// the Delete Account action. Posts reuse <FeedCard>, so likes/comments/replies/delete all behave as on the feed.
+function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () => void }) {
+  const [posts, setPosts] = useState<FeedItem[]>([])
+  const [postCount, setPostCount] = useState(0)
+  const [totalLikes, setTotalLikes] = useState(0)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!me?.username) return
+    fetch('/api/items/mine', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : { posts: [], postCount: 0, totalLikes: 0 }))
+      .then((d) => {
+        setPosts(Array.isArray(d.posts) ? d.posts : [])
+        setPostCount(d.postCount ?? 0)
+        setTotalLikes(d.totalLikes ?? 0)
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [me])
+
+  async function toggleLike(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/like`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setPosts((prev) =>
+      prev.map((it) => (it.fileId === item.fileId ? { ...it, likedByMe: data.action === 'liked', likes: data.newLikeCount } : it)),
+    )
+    setTotalLikes((n) => Math.max(0, n + (data.action === 'liked' ? 1 : -1)))
+  }
+
+  function removePost(fileId: string) {
+    setPosts((prev) => {
+      const gone = prev.find((it) => it.fileId === fileId)
+      if (gone) setTotalLikes((n) => Math.max(0, n - gone.likes))
+      return prev.filter((it) => it.fileId !== fileId)
+    })
+    setPostCount((n) => Math.max(0, n - 1))
+  }
+
+  async function deletePost(item: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) removePost(item.fileId)
+    else alert('Failed to delete post.')
+  }
+
+  if (!me?.username) {
+    return (
+      <div className="conversations-community">
+        <p>Please log in to view your profile.</p>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="profile-header">
+        <h2 className="profile-name">{me.username}</h2>
+        <div className="profile-stats">
+          <div className="stat">
+            <span className="stat-num">{postCount}</span>
+            <span className="stat-label">{postCount === 1 ? 'Post' : 'Posts'}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-num">{totalLikes}</span>
+            <span className="stat-label">{totalLikes === 1 ? 'Like' : 'Likes'}</span>
+          </div>
+        </div>
+        <button className="profile-delete" onClick={onDeleteAccount}>
+          Delete account
+        </button>
+      </div>
+
+      <div className="scroll-container">
+        {loading && <p>Loading…</p>}
+        {!loading && posts.length === 0 && <p>You haven&apos;t posted anything yet.</p>}
+        {posts.map((item) => (
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} onRemove={removePost} />
+        ))}
+      </div>
+    </>
   )
 }

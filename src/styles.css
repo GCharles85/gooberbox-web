@@ -330,3 +330,32 @@ select option { background: #16161f; color: var(--text); }
 /* --- reply delete link --- */
 .comments-panel .reply { align-items: center; }
 .comments-panel .reply .reply-del { margin-left: auto; font-size: 11px; color: var(--accent-2); text-decoration: none; }
+
+/* --- profile page --- */
+.profile-header {
+  max-width: 900px;
+  margin: 1.5rem auto 0;
+  padding: 24px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.profile-name { margin: 0; font-size: 1.6rem; }
+.profile-stats { display: flex; gap: 48px; }
+.profile-stats .stat { display: flex; flex-direction: column; align-items: center; }
+.profile-stats .stat-num { font-size: 1.8rem; font-weight: 700; color: var(--text); }
+.profile-stats .stat-label { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.profile-delete {
+  background: transparent;
+  color: var(--accent-2);
+  border: 1px solid var(--accent-2);
+  border-radius: 999px;
+  padding: 7px 18px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.profile-delete:hover { background: var(--accent-2); color: #fff; }
