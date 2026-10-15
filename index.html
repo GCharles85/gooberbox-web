@@ -5,7 +5,9 @@
     <link rel="icon" type="image/jpeg" href="/assets/goober.jpg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0b12" />
-    <title>GooberBox</title>
+    <!-- Title + description are set per route by React 19 (see <Seo> in App.tsx). No static <title>
+         here on purpose: a second <title> in <head> wins over React's by document order, which would
+         pin every route to the same title. A future prerender pass (phase 4) bakes the real one in. -->
     <style>
       html, body { background: #0b0b12; }
     </style>

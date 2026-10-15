@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+# Private app routes (/generate, /messages, /profile) are de-indexed via a per-route
+# <meta name="robots" content="noindex"> instead of a Disallow here — a Disallow would block
+# crawling and prevent Google from ever seeing that noindex.
+
+Sitemap: https://gooberboks.com/sitemap.xml

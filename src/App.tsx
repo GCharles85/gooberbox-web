@@ -1,4 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useOutletContext,
+  useSearchParams,
+} from 'react-router-dom'
 
 type Me = { username: string | null; role: string | null }
 type Convo = {
@@ -18,14 +30,76 @@ type FeedItem = {
 }
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
 type ReplyItem = { id: number; username: string | null; name: string | null; content: string; createdAt: string }
-type View = 'community' | 'login' | 'messages' | 'upload' | 'profile'
+type GenStatus = 'idle' | 'working' | 'stopping' | 'done' | 'error'
 
+// Shared state the layout owns and the routed views read via useOutletContext. It lives above the
+// <Outlet> (not in each page) so an in-flight generation and the unread badge survive navigation.
+type AppContext = {
+  me: Me | null
+  setMe: (m: Me | null) => void
+  authLoading: boolean
+  genStatus: GenStatus
+  genMessage: string
+  generate: (body: Record<string, unknown>) => void
+  stopGenerate: () => void
+  convos: Convo[]
+  loadConvos: () => void
+  unread: Set<number>
+  markRead: (conversationId: number, lastMessageId: number) => void
+  deleteAccount: () => void
+}
+
+// Canonical host for SEO tags. Apex (not www); the www→apex redirect is a CloudFront Function
+// (see migration/seo-router-plan.md phase 3). Flip this one line if the canonical host ever changes.
+const CANONICAL_ORIGIN = 'https://gooberboks.com'
+
+// Per-route <head> metadata. React 19 hoists <title>/<meta>/<link> rendered anywhere into <head>,
+// so each route can own its title, description, self-referential canonical, and (for private or
+// not-found pages) a robots:noindex — which is what clears Search Console's "duplicate without
+// user-selected canonical". Rendering them as JSX (not via an effect) also means a future
+// prerender/SSG pass bakes them into the served HTML.
+function Seo({ title, description, index = true }: { title: string; description: string; index?: boolean }) {
+  const { pathname } = useLocation()
+  // Self-referential canonical, query string stripped (so /login?next=… canonicalizes to /login).
+  const canonical = CANONICAL_ORIGIN + pathname
+  return (
+    <>
+      <title>{title}</title>
+      <meta name="description" content={description} />
+      <link rel="canonical" href={canonical} />
+      {!index && <meta name="robots" content="noindex, nofollow" />}
+    </>
+  )
+}
+
+// Route table. The SPA already serves index.html for any path (CloudFront fallback), so these
+// client routes make deep links, refresh, and Back/Forward work.
 export default function App() {
+  return (
+    <Routes>
+      <Route element={<AppLayout />}>
+        <Route index element={<CommunityRoute />} />
+        <Route path="login" element={<LoginRoute />} />
+        <Route element={<RequireAuth />}>
+          <Route path="generate" element={<GenerateRoute />} />
+          <Route path="messages" element={<MessagesRoute />} />
+          <Route path="profile" element={<ProfileRoute />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  )
+}
+
+function AppLayout() {
+  const navigate = useNavigate()
   const [me, setMe] = useState<Me | null>(null)
-  const [view, setView] = useState<View>('community')
+  // True until /api/auth/me resolves, so a logged-in user deep-linking a protected route isn't
+  // bounced to /login before the auth check finishes (RequireAuth waits on this).
+  const [authLoading, setAuthLoading] = useState(true)
   // Generation state lives here (not in <Generate>) so it survives navigating away and back — and,
   // via a jobId in localStorage + polling, a full page reload too (see migration/video-generation.md).
-  const [genStatus, setGenStatus] = useState<'idle' | 'working' | 'stopping' | 'done' | 'error'>('idle')
+  const [genStatus, setGenStatus] = useState<GenStatus>('idle')
   const [genMessage, setGenMessage] = useState('')
   const pollRef = useRef<number | null>(null)
   const jobRef = useRef<string | null>(null)
@@ -49,6 +123,7 @@ export default function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d && setMe(d))
       .catch(() => {})
+      .finally(() => setAuthLoading(false))
   }, [])
 
   async function logout() {
@@ -59,7 +134,7 @@ export default function App() {
     setGenStatus('idle')
     setGenMessage('')
     setMe(null)
-    setView('community')
+    navigate('/')
     showToast('Logged out.')
   }
 
@@ -72,7 +147,7 @@ export default function App() {
       setGenStatus('idle')
       setGenMessage('')
       setMe(null)
-      setView('community')
+      navigate('/')
       alert('Account deleted.')
     } else {
       alert('Failed to delete account.')
@@ -237,68 +312,153 @@ export default function App() {
     [seenKey],
   )
 
+  const ctx: AppContext = {
+    me,
+    setMe,
+    authLoading,
+    genStatus,
+    genMessage,
+    generate,
+    stopGenerate,
+    convos,
+    loadConvos,
+    unread,
+    markRead,
+    deleteAccount,
+  }
+
   return (
     <>
-      <Nav
-        me={me}
-        view={view}
-        onNavigate={setView}
-        onLogout={logout}
-        hasUnread={unread.size > 0}
-      />
-      {view === 'login' ? (
-        <Login
-          onSuccess={(m) => {
-            setMe(m)
-            setView('community')
-          }}
-        />
-      ) : view === 'messages' ? (
-        <Messages me={me} convos={convos} reloadConvos={loadConvos} unread={unread} onRead={markRead} />
-      ) : view === 'upload' ? (
-        <Generate
-          me={me}
-          status={genStatus}
-          message={genMessage}
-          onGenerate={generate}
-          onStop={stopGenerate}
-          onDone={() => setView('community')}
-        />
-      ) : view === 'profile' ? (
-        <Profile me={me} onDeleteAccount={deleteAccount} />
-      ) : (
-        <Community me={me} />
-      )}
+      <Nav me={me} onLogout={logout} hasUnread={unread.size > 0} />
+      <Outlet context={ctx} />
       {toast && <div className="toast">{toast}</div>}
     </>
   )
 }
 
-function Nav({
-  me,
-  view,
-  onNavigate,
-  onLogout,
-  hasUnread,
-}: {
-  me: Me | null
-  view: View
-  onNavigate: (v: View) => void
-  onLogout: () => void
-  hasUnread: boolean
-}) {
+// --- Route wrappers: pull shared state off the outlet context and hand it to the view components,
+// which keep their existing prop-based signatures. ---
+
+function CommunityRoute() {
+  const { me } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo
+        title="GooberBox — AI videos & community"
+        description="Generate surreal AI videos from a text prompt and share them with the GooberBox community."
+      />
+      <Community me={me} />
+    </>
+  )
+}
+
+function LoginRoute() {
+  const { me, setMe } = useOutletContext<AppContext>()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const next = params.get('next') || '/'
+  // Already logged in (e.g. navigated to /login by hand) → go where they were headed.
+  useEffect(() => {
+    if (me?.username) navigate(next, { replace: true })
+  }, [me, next, navigate])
+  return (
+    <>
+      <Seo
+        title="Log in · GooberBox"
+        description="Log in or create a GooberBox account to generate and share AI videos."
+      />
+      <Login
+        onSuccess={(m) => {
+          setMe(m)
+          navigate(next, { replace: true })
+        }}
+      />
+    </>
+  )
+}
+
+function GenerateRoute() {
+  const { me, genStatus, genMessage, generate, stopGenerate } = useOutletContext<AppContext>()
+  const navigate = useNavigate()
+  return (
+    <>
+      <Seo title="Generate a video · GooberBox" description="Create an AI video from a text prompt." index={false} />
+      <Generate
+        me={me}
+        status={genStatus}
+        message={genMessage}
+        onGenerate={generate}
+        onStop={stopGenerate}
+        onDone={() => navigate('/')}
+      />
+    </>
+  )
+}
+
+function MessagesRoute() {
+  const { me, convos, loadConvos, unread, markRead } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo title="Messages · GooberBox" description="Your GooberBox conversations." index={false} />
+      <Messages me={me} convos={convos} reloadConvos={loadConvos} unread={unread} onRead={markRead} />
+    </>
+  )
+}
+
+function ProfileRoute() {
+  const { me, deleteAccount } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo title="Your profile · GooberBox" description="Your GooberBox posts and stats." index={false} />
+      <Profile me={me} onDeleteAccount={deleteAccount} />
+    </>
+  )
+}
+
+// Gate for /generate, /messages, /profile. Waits for the auth check, then redirects anonymous
+// users to /login?next=<path> so they land back here after signing in.
+function RequireAuth() {
+  const ctx = useOutletContext<AppContext>()
+  const location = useLocation()
+  if (ctx.authLoading) {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16 }}>
+        <p className="comment-muted">Loading…</p>
+      </div>
+    )
+  }
+  if (!ctx.me?.username) {
+    return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
+  }
+  return <Outlet context={ctx} />
+}
+
+function NotFound() {
+  return (
+    <div
+      className="conversations-community"
+      style={{ maxWidth: 420, margin: '2rem auto', padding: 16, textAlign: 'center' }}
+    >
+      <Seo title="Page not found · GooberBox" description="That page doesn’t exist." index={false} />
+      <h2>Page not found</h2>
+      <p className="comment-muted">That page doesn’t exist.</p>
+      <p>
+        <Link to="/">Back to the community</Link>
+      </p>
+    </div>
+  )
+}
+
+function Nav({ me, onLogout, hasUnread }: { me: Me | null; onLogout: () => void; hasUnread: boolean }) {
   const [open, setOpen] = useState(false)
+  const close = () => setOpen(false)
+  const cls = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : '')
   return (
     <nav>
-      <div
-        className="brand"
-        onClick={() => onNavigate('community')}
-        role="button"
-        tabIndex={0}
-      >
+      <Link className="brand" to="/" onClick={close}>
         <img className="brand-logo" src="/assets/goober.jpg" alt="" />
         <span className="brand-name">GooberBox</span>
-      </div>
+      </Link>
       <div className="menu-toggle" onClick={() => setOpen((o) => !o)}>
         ☰
       </div>
@@ -309,67 +469,32 @@ function Nav({
           </li>
         ) : (
           <li>
-            <a
-              href="#"
-              className={view === 'login' ? 'active' : ''}
-              onClick={(e) => {
-                e.preventDefault()
-                onNavigate('login')
-              }}
-            >
+            <NavLink to="/login" className={cls} onClick={close}>
               Login
-            </a>
+            </NavLink>
           </li>
         )}
         <li>
-          <a
-            href="#"
-            className={view === 'community' ? 'active' : ''}
-            onClick={(e) => {
-              e.preventDefault()
-              onNavigate('community')
-            }}
-          >
+          <NavLink to="/" end className={cls} onClick={close}>
             Community
-          </a>
+          </NavLink>
         </li>
         <li>
-          <a
-            href="#"
-            className={view === 'upload' ? 'active' : ''}
-            onClick={(e) => {
-              e.preventDefault()
-              onNavigate(me?.username ? 'upload' : 'login')
-            }}
-          >
+          <NavLink to="/generate" className={cls} onClick={close}>
             Generate
-          </a>
+          </NavLink>
         </li>
         <li>
-          <a
-            href="#"
-            className={view === 'messages' ? 'active' : ''}
-            onClick={(e) => {
-              e.preventDefault()
-              onNavigate(me?.username ? 'messages' : 'login')
-            }}
-          >
+          <NavLink to="/messages" className={cls} onClick={close}>
             Messages
             {me?.username && hasUnread && <span className="unread-dot" title="New messages" />}
-          </a>
+          </NavLink>
         </li>
         {me?.username && (
           <li>
-            <a
-              href="#"
-              className={view === 'profile' ? 'active' : ''}
-              onClick={(e) => {
-                e.preventDefault()
-                onNavigate('profile')
-              }}
-            >
+            <NavLink to="/profile" className={cls} onClick={close}>
               Profile
-            </a>
+            </NavLink>
           </li>
         )}
         {me?.username && (
@@ -378,6 +503,7 @@ function Nav({
               href="#"
               onClick={(e) => {
                 e.preventDefault()
+                close()
                 onLogout()
               }}
             >
@@ -1056,7 +1182,7 @@ function Generate({
   onDone,
 }: {
   me: Me | null
-  status: 'idle' | 'working' | 'stopping' | 'done' | 'error'
+  status: GenStatus
   message: string
   onGenerate: (body: Record<string, unknown>) => void
   onStop: () => void
