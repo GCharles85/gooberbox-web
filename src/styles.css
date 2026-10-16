@@ -185,6 +185,7 @@ nav .nav-link { color: var(--muted); font-weight: 600; padding: 8px 6px; font-si
 .pw-rules li { color: var(--muted); transition: color 0.15s; }
 .pw-rules li.ok { color: #4ade80; }
 .pw-rules .pw-mark { display: inline-block; width: 1.1em; font-weight: 700; }
+.moderation-warning { color: var(--accent-2); font-size: 13px; margin: 6px 0 0; }
 .scroll-item-btn {
   display: inline-block; text-align: center; padding: 9px 14px;
   border-radius: var(--radius-sm); font-weight: 600; font-size: 14px;

@@ -234,13 +234,24 @@ function AppLayout() {
     setGenStatus('working')
     setGenMessage('')
     startPoll(jobId, startedAt, genKey)
-    // Fire the generation; the server runs it independent of this connection. Polling is the source of truth.
+    // Fire the generation; the server runs it independent of this connection. Polling is the source of
+    // truth for a running job — but a pre-flight rejection (e.g. the prompt is flagged) comes back
+    // immediately as a non-OK response, so surface that and stop polling a job that never started.
     fetch('/api/generate/video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify({ ...body, jobId, save: true }),
-    }).catch(() => {})
+    })
+      .then(async (r) => {
+        if (r.ok) return
+        const d = await r.json().catch(() => ({}))
+        stopPoll()
+        if (genKey) localStorage.removeItem(genKey)
+        setGenStatus('error')
+        setGenMessage(d?.error ?? 'Could not start generation.')
+      })
+      .catch(() => {})
   }
 
   async function stopGenerate() {
@@ -1024,6 +1035,7 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(true)
   const [posting, setPosting] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     fetch(`/api/items/${encodeURIComponent(fileId)}/comments`, { credentials: 'same-origin' })
@@ -1038,6 +1050,7 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
     const content = text.trim()
     if (!content) return
     setPosting(true)
+    setError('')
     try {
       const r = await fetch(`/api/items/${encodeURIComponent(fileId)}/comments`, {
         method: 'POST',
@@ -1049,7 +1062,11 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
         const data = await r.json()
         setComments((prev) => [...prev, data.comment])
         setText('')
+      } else {
+        setError((await r.json().catch(() => ({})))?.error ?? 'Could not post your comment.')
       }
+    } catch {
+      setError('Network error. Please try again.')
     } finally {
       setPosting(false)
     }
@@ -1070,17 +1087,20 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
         <CommentRow key={c.id} comment={c} me={me} onDelete={deleteComment} />
       ))}
       {me?.username ? (
-        <form onSubmit={submit} className="comment-form">
-          <input
-            placeholder="Add a comment…"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            disabled={posting}
-          />
-          <button type="submit" disabled={posting || !text.trim()}>
-            Post
-          </button>
-        </form>
+        <>
+          <form onSubmit={submit} className="comment-form">
+            <input
+              placeholder="Add a comment…"
+              value={text}
+              onChange={(e) => { setText(e.target.value); if (error) setError('') }}
+              disabled={posting}
+            />
+            <button type="submit" disabled={posting || !text.trim()}>
+              Post
+            </button>
+          </form>
+          {error && <p className="moderation-warning">{error}</p>}
+        </>
       ) : (
         <p className="comment-muted">Log in to comment.</p>
       )}
@@ -1132,6 +1152,7 @@ function RepliesPanel({
   const [replies, setReplies] = useState<ReplyItem[]>([])
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     fetch(`/api/comments/${commentId}/replies`, { credentials: 'same-origin' })
@@ -1152,16 +1173,23 @@ function RepliesPanel({
     e.preventDefault()
     const content = text.trim()
     if (!content) return
-    const r = await fetch(`/api/comments/${commentId}/replies`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ content }),
-    })
-    if (r.ok) {
-      const data = await r.json()
-      setReplies((prev) => [...prev, data.reply])
-      setText('')
+    setError('')
+    try {
+      const r = await fetch(`/api/comments/${commentId}/replies`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ content }),
+      })
+      if (r.ok) {
+        const data = await r.json()
+        setReplies((prev) => [...prev, data.reply])
+        setText('')
+      } else {
+        setError((await r.json().catch(() => ({})))?.error ?? 'Could not post your reply.')
+      }
+    } catch {
+      setError('Network error. Please try again.')
     }
   }
 
@@ -1190,10 +1218,13 @@ function RepliesPanel({
         )
       })}
       {me?.username && (
-        <form onSubmit={submit} className="comment-form">
-          <input placeholder="Reply…" value={text} onChange={(e) => setText(e.target.value)} />
-          <button type="submit" disabled={!text.trim()}>Reply</button>
-        </form>
+        <>
+          <form onSubmit={submit} className="comment-form">
+            <input placeholder="Reply…" value={text} onChange={(e) => { setText(e.target.value); if (error) setError('') }} />
+            <button type="submit" disabled={!text.trim()}>Reply</button>
+          </form>
+          {error && <p className="moderation-warning">{error}</p>}
+        </>
       )}
     </div>
   )
