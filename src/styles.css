@@ -388,3 +388,12 @@ select option { background: #16161f; color: var(--text); }
   cursor: pointer;
 }
 .profile-delete:hover { background: var(--accent-2); color: #fff; }
+.profile-email { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.profile-email-label { color: var(--text); }
+.profile-email-label em { color: var(--muted); font-style: italic; }
+.profile-email-hint { font-size: 13px; }
+.profile-email.editing input { min-width: 220px; }
+.link-btn {
+  background: none; border: none; padding: 0; cursor: pointer;
+  color: var(--accent); font: inherit; text-decoration: underline;
+}

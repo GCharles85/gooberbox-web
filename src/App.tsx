@@ -12,7 +12,7 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 
-type Me = { username: string | null; role: string | null }
+type Me = { username: string | null; role: string | null; email?: string | null }
 type Convo = {
   conversationId: number
   participant: string
@@ -47,6 +47,7 @@ type AppContext = {
   unread: Set<number>
   markRead: (conversationId: number, lastMessageId: number) => void
   deleteAccount: () => void
+  showToast: (msg: string) => void
 }
 
 // Canonical host for SEO tags. Apex (not www); the www→apex redirect is a CloudFront Function
@@ -80,6 +81,7 @@ export default function App() {
       <Route element={<AppLayout />}>
         <Route index element={<CommunityRoute />} />
         <Route path="login" element={<LoginRoute />} />
+        <Route path="reset" element={<ResetPasswordRoute />} />
         <Route element={<RequireAuth />}>
           <Route path="generate" element={<GenerateRoute />} />
           <Route path="messages" element={<MessagesRoute />} />
@@ -325,6 +327,7 @@ function AppLayout() {
     unread,
     markRead,
     deleteAccount,
+    showToast,
   }
 
   return (
@@ -406,11 +409,21 @@ function MessagesRoute() {
 }
 
 function ProfileRoute() {
-  const { me, deleteAccount } = useOutletContext<AppContext>()
+  const { me, deleteAccount, setMe } = useOutletContext<AppContext>()
   return (
     <>
       <Seo title="Your profile · GooberBox" description="Your GooberBox posts and stats." index={false} />
-      <Profile me={me} onDeleteAccount={deleteAccount} />
+      <Profile me={me} onDeleteAccount={deleteAccount} setMe={setMe} />
+    </>
+  )
+}
+
+function ResetPasswordRoute() {
+  const { showToast } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo title="Reset password · GooberBox" description="Choose a new GooberBox password." index={false} />
+      <ResetPassword showToast={showToast} />
     </>
   )
 }
@@ -532,40 +545,105 @@ function passwordChecks(pw: string): { label: string; ok: boolean }[] {
 }
 
 function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [email, setEmail] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [forgotSent, setForgotSent] = useState(false)
 
   const isRegister = mode === 'register'
   const checks = passwordChecks(password)
   const strong = checks.every((c) => c.ok)
 
+  function switchMode(m: 'login' | 'register' | 'forgot') {
+    setMode(m)
+    setError('')
+    setForgotSent(false)
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    setError('')
+    if (mode === 'forgot') {
+      if (!identifier.trim()) return
+      setBusy(true)
+      try {
+        await fetch('/api/auth/forgot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ identifier: identifier.trim() }),
+        })
+      } catch {
+        /* ignore — the confirmation is the same either way */
+      } finally {
+        setBusy(false)
+        setForgotSent(true)
+      }
+      return
+    }
     if (!username.trim() || !password) return
     if (isRegister && !strong) return
-    setError('')
     setBusy(true)
     try {
       const r = await fetch(isRegister ? '/api/auth/register' : '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify(
+          isRegister
+            ? { username: username.trim(), password, email: email.trim() || undefined }
+            : { username: username.trim(), password },
+        ),
       })
       if (r.ok) onSuccess(await r.json())
       else {
-        setError(
-          (await r.json().catch(() => ({})))?.error ?? (isRegister ? 'Registration failed' : 'Login failed'),
-        )
+        setError((await r.json().catch(() => ({})))?.error ?? (isRegister ? 'Registration failed' : 'Login failed'))
       }
     } catch {
       setError('Network error')
     } finally {
       setBusy(false)
     }
+  }
+
+  if (mode === 'forgot') {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto' }}>
+        <h2 style={{ textAlign: 'center' }}>Reset password</h2>
+        {forgotSent ? (
+          <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <p style={{ margin: 0 }}>
+              If an account matches that username or email and has an email on file, a reset link is on its
+              way. It expires in 10 minutes.
+            </p>
+            <p style={{ textAlign: 'center', margin: 0 }}>
+              <a href="#" onClick={(e) => { e.preventDefault(); switchMode('login') }}>Back to log in</a>
+            </p>
+          </div>
+        ) : (
+          <>
+            <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
+              <input
+                placeholder="Username or email"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                autoComplete="username"
+                disabled={busy}
+              />
+              <button type="submit" disabled={busy || !identifier.trim()}>Send reset link</button>
+              {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
+            </form>
+            <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
+              <a href="#" onClick={(e) => { e.preventDefault(); switchMode('login') }}>Back to log in</a>
+            </p>
+          </>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -588,6 +666,21 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
           disabled={busy}
         />
         {isRegister && (
+          <>
+            <input
+              type="email"
+              placeholder="Email (optional)"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              disabled={busy}
+            />
+            <p className="comment-muted" style={{ margin: '-2px 0 0', fontSize: 13 }}>
+              Optional — we only use it to reset your password. Without it, you can&apos;t recover your account.
+            </p>
+          </>
+        )}
+        {isRegister && (
           <ul className="pw-rules">
             {checks.map((c) => (
               <li key={c.label} className={c.ok ? 'ok' : 'bad'}>
@@ -601,18 +694,93 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
         </button>
         {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
       </form>
+      {!isRegister && (
+        <p style={{ textAlign: 'center', margin: '0 0 4px' }}>
+          <a href="#" onClick={(e) => { e.preventDefault(); switchMode('forgot') }}>Forgot password?</a>
+        </p>
+      )}
       <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
         {isRegister ? 'Already have an account? ' : 'New here? '}
-        <a
-          href="#"
-          onClick={(e) => {
-            e.preventDefault()
-            setMode(isRegister ? 'login' : 'register')
-            setError('')
-          }}
-        >
+        <a href="#" onClick={(e) => { e.preventDefault(); switchMode(isRegister ? 'login' : 'register') }}>
           {isRegister ? 'Log in' : 'Create an account'}
         </a>
+      </p>
+    </div>
+  )
+}
+
+// /reset?token=… — set a new password from an emailed reset link. On success, send the user to the
+// login page with a toast (no auto-login).
+function ResetPassword({ showToast }: { showToast: (msg: string) => void }) {
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const token = params.get('token') ?? ''
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const checks = passwordChecks(password)
+  const strong = checks.every((c) => c.ok)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!strong) return
+    setBusy(true)
+    setError('')
+    try {
+      const r = await fetch('/api/auth/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ token, password }),
+      })
+      if (r.ok) {
+        showToast('Password reset — please log in.')
+        navigate('/login', { replace: true })
+      } else {
+        setError((await r.json().catch(() => ({})))?.error ?? 'Could not reset your password.')
+      }
+    } catch {
+      setError('Network error. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!token) {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16 }}>
+        <h2 style={{ textAlign: 'center' }}>Reset password</h2>
+        <p>This reset link is missing its token. Request a new one from the login page.</p>
+        <p style={{ textAlign: 'center' }}><Link to="/login">Back to log in</Link></p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto' }}>
+      <h2 style={{ textAlign: 'center' }}>Choose a new password</h2>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16 }}>
+        <input
+          type="password"
+          placeholder="New password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="new-password"
+          disabled={busy}
+          autoFocus
+        />
+        <ul className="pw-rules">
+          {checks.map((c) => (
+            <li key={c.label} className={c.ok ? 'ok' : 'bad'}>
+              <span className="pw-mark">{c.ok ? '✓' : '○'}</span> {c.label}
+            </li>
+          ))}
+        </ul>
+        <button type="submit" disabled={busy || !strong}>Reset password</button>
+        {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
+      </form>
+      <p style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
+        <Link to="/login">Back to log in</Link>
       </p>
     </div>
   )
@@ -1382,7 +1550,7 @@ function Generate({
 
 // Profile: the signed-in user's own posts only, with total post + like counts, and (moved off the nav)
 // the Delete Account action. Posts reuse <FeedCard>, so likes/comments/replies/delete all behave as on the feed.
-function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () => void }) {
+function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccount: () => void; setMe: (m: Me | null) => void }) {
   const [posts, setPosts] = useState<FeedItem[]>([])
   const [postCount, setPostCount] = useState(0)
   const [totalLikes, setTotalLikes] = useState(0)
@@ -1464,6 +1632,7 @@ function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () =
             <span className="stat-label">{totalLikes === 1 ? 'Like' : 'Likes'}</span>
           </div>
         </div>
+        <ProfileEmail me={me} onChange={(email) => setMe({ ...me, email })} />
         <button className="profile-delete" onClick={onDeleteAccount}>
           Delete account
         </button>
@@ -1479,6 +1648,71 @@ function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () =
 
       {showFeedback && <FeedbackDialog onClose={() => setShowFeedback(false)} />}
     </>
+  )
+}
+
+// Email on the profile — add / change / clear (blank clears). Needed for password reset. PATCH /auth/email.
+function ProfileEmail({ me, onChange }: { me: Me; onChange: (email: string | null) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(me.email ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await fetch('/api/auth/email', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ email: value.trim() || null }),
+      })
+      if (r.ok) {
+        const d = await r.json()
+        onChange(d.email ?? null)
+        setEditing(false)
+      } else {
+        setError((await r.json().catch(() => ({})))?.error ?? 'Could not save your email.')
+      }
+    } catch {
+      setError('Network error.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="profile-email">
+        <span className="profile-email-label">Email: {me.email ? me.email : <em>none</em>}</span>
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() => { setValue(me.email ?? ''); setError(''); setEditing(true) }}
+        >
+          {me.email ? 'Change' : 'Add'}
+        </button>
+        {!me.email && <span className="profile-email-hint">— needed to reset your password</span>}
+      </div>
+    )
+  }
+
+  return (
+    <div className="profile-email editing">
+      <input
+        type="email"
+        placeholder="you@example.com"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        disabled={busy}
+      />
+      <button type="button" onClick={save} disabled={busy}>Save</button>
+      <button type="button" className="link-btn" onClick={() => { setEditing(false); setError('') }} disabled={busy}>
+        Cancel
+      </button>
+      {error && <span style={{ color: 'var(--accent-2)' }}>{error}</span>}
+    </div>
   )
 }
 
