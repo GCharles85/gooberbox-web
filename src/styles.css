@@ -180,6 +180,7 @@ nav .nav-link { color: var(--muted); font-weight: 600; padding: 8px 6px; font-si
 }
 .scroll-item-user { font-size: 13px; color: var(--muted); font-weight: 600; }
 .scroll-item-user::before { content: "◆ "; color: var(--accent); }
+.scroll-item-date { font-size: 12px; color: var(--muted); opacity: 0.8; margin-top: 2px; }
 .scroll-item-btn {
   display: inline-block; text-align: center; padding: 9px 14px;
   border-radius: var(--radius-sm); font-weight: 600; font-size: 14px;

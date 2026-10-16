@@ -706,6 +706,34 @@ function Community({ me }: { me: Me | null }) {
   )
 }
 
+// Posts encode their creation time in the fileId / path as yyyyMMdd_HHmmss — both the legacy PHP
+// (`date('Ymd_His')`) and the C# API (`DateTime.Now.ToString("yyyyMMdd_HHmmss")`) use it. Parse it
+// so no extra API field or DB column is needed. Interpreted as UTC: the server stamps it in server
+// time and EB (AL2023) runs UTC, so relative time is correct for any viewer's zone.
+function postCreatedAt(fileId: string, path: string | null): Date | null {
+  const re = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/
+  const m = re.exec(fileId) ?? (path ? re.exec(path) : null)
+  if (!m) return null
+  const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))
+  return isNaN(dt.getTime()) ? null : dt
+}
+
+// Instagram-style relative age: 45s ago -> 3m ago -> 2h ago -> 4d ago -> 2w ago, then an absolute
+// date for older posts. Computed from the current time at render, so a page reload re-ticks it.
+function relativeTime(date: Date): string {
+  const s = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000))
+  if (s < 60) return `${s}s ago`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ago`
+  const d = Math.floor(h / 24)
+  if (d < 7) return `${d}d ago`
+  const w = Math.floor(d / 7)
+  if (w < 5) return `${w}w ago`
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
 function FeedCard({
   item,
   me,
@@ -722,6 +750,7 @@ function FeedCard({
   const [showComments, setShowComments] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const isOwner = !!me?.username && me.username === item.uploadedBy
+  const created = postCreatedAt(item.fileId, item.path)
 
   // If the video file is gone (deleted post/account), show a message then drop it from the feed.
   useEffect(() => {
@@ -742,6 +771,11 @@ function FeedCard({
   return (
     <div className="scroll-item">
       <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
+      {created && (
+        <div className="scroll-item-date" title={created.toLocaleString()}>
+          {relativeTime(created)}
+        </div>
+      )}
       <video controls preload="metadata">
         <source
           src={`/api/videos/stream?path=${encodeURIComponent(item.path)}`}
