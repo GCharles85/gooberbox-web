@@ -516,6 +516,21 @@ function Nav({ me, onLogout, hasUnread }: { me: Me | null; onLogout: () => void;
   )
 }
 
+// Strong-password rules. These ASCII regexes are the canonical spec — the API's ValidatePassword
+// (AuthController.cs) matches them exactly (ASCII [a-z]/[A-Z]/[0-9], symbol = [^A-Za-z0-9]), so the
+// checklist and the server never disagree, even on non-ASCII input. Shown as a live checklist on the
+// register form and used to gate its submit; the API re-checks, so this is UX, not the boundary.
+function passwordChecks(pw: string): { label: string; ok: boolean }[] {
+  return [
+    { label: 'At least 8 characters', ok: pw.length >= 8 },
+    { label: 'A lowercase letter', ok: /[a-z]/.test(pw) },
+    { label: 'An uppercase letter', ok: /[A-Z]/.test(pw) },
+    { label: 'A number', ok: /[0-9]/.test(pw) },
+    { label: 'A symbol', ok: /[^A-Za-z0-9]/.test(pw) },
+    { label: 'No character twice in a row', ok: pw.length > 0 && !/(.)\1/.test(pw) },
+  ]
+}
+
 function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [username, setUsername] = useState('')
@@ -524,10 +539,13 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
   const [busy, setBusy] = useState(false)
 
   const isRegister = mode === 'register'
+  const checks = passwordChecks(password)
+  const strong = checks.every((c) => c.ok)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!username.trim() || !password) return
+    if (isRegister && !strong) return
     setError('')
     setBusy(true)
     try {
@@ -569,7 +587,16 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
           autoComplete={isRegister ? 'new-password' : 'current-password'}
           disabled={busy}
         />
-        <button type="submit" disabled={busy || !username.trim() || !password}>
+        {isRegister && (
+          <ul className="pw-rules">
+            {checks.map((c) => (
+              <li key={c.label} className={c.ok ? 'ok' : 'bad'}>
+                <span className="pw-mark">{c.ok ? '✓' : '○'}</span> {c.label}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button type="submit" disabled={busy || !username.trim() || !password || (isRegister && !strong)}>
           {isRegister ? 'Create account' : 'Log in'}
         </button>
         {error && <p style={{ color: 'var(--accent-2)' }}>{error}</p>}
