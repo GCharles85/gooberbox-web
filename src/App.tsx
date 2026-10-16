@@ -199,7 +199,7 @@ function AppLayout() {
             setGenMessage('Generation status unknown (the server may have restarted). Check the community feed.')
             clearRecord()
             stopPoll()
-            showToast('Generation status unknown — check the community feed.')
+            showToast('Generation status unknown. Check the community feed.')
           }
           // running / stopping / 'unknown' within the grace window: keep polling.
         } catch {
@@ -358,7 +358,7 @@ function CommunityRoute() {
   return (
     <>
       <Seo
-        title="GooberBox — AI videos & community"
+        title="GooberBox: AI videos & community"
         description="Generate surreal AI videos from a text prompt and share them with the GooberBox community."
       />
       <Community me={me} />
@@ -629,7 +629,7 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
           <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p style={{ margin: 0 }}>
               If an account matches that username or email and has an email on file, a reset link is on its
-              way. It expires in 10 minutes.
+              way. It expires in 10 minutes. Check your spam folder if it&apos;s not in your inbox.
             </p>
             <p style={{ textAlign: 'center', margin: 0 }}>
               <a href="#" onClick={(e) => { e.preventDefault(); switchMode('login') }}>Back to log in</a>
@@ -687,7 +687,7 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
               disabled={busy}
             />
             <p className="comment-muted" style={{ margin: '-2px 0 0', fontSize: 13 }}>
-              Optional — we only use it to reset your password. Without it, you can&apos;t recover your account.
+              Optional. We only use it to reset your password. Without it, you can&apos;t recover your account.
             </p>
           </>
         )}
@@ -745,7 +745,7 @@ function ResetPassword({ showToast }: { showToast: (msg: string) => void }) {
         body: JSON.stringify({ token, password }),
       })
       if (r.ok) {
-        showToast('Password reset — please log in.')
+        showToast('Password reset. Please log in.')
         navigate('/login', { replace: true })
       } else {
         setError((await r.json().catch(() => ({})))?.error ?? 'Could not reset your password.')
@@ -1418,7 +1418,7 @@ function Messages({
                   )}
                 </div>
               ))}
-              {isDraft && <p className="comment-muted" style={{ padding: 8 }}>New conversation — send a message to start.</p>}
+              {isDraft && <p className="comment-muted" style={{ padding: 8 }}>New conversation. Send a message to start.</p>}
             </div>
             <form onSubmit={send} className="thread-send">
               <input placeholder="Type a message…" value={text} onChange={(e) => setText(e.target.value)} />
@@ -1525,12 +1525,12 @@ function Generate({
               </option>
               {voices.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.name} — {v.description}
+                  {v.name}: {v.description}
                 </option>
               ))}
             </select>
             <input
-              placeholder="Narration guidance (optional) — tone, who speaks, what to emphasize…"
+              placeholder="Narration guidance (optional): tone, who speaks, what to emphasize…"
               value={narrationPrompt}
               onChange={(e) => setNarrationPrompt(e.target.value)}
               disabled={busy}
@@ -1542,7 +1542,7 @@ function Generate({
         </label>
         {music && (
           <input
-            placeholder="Describe the music (optional) — e.g. dreamy ambient synth, upbeat lo-fi…"
+            placeholder="Describe the music (optional): e.g. dreamy ambient synth, upbeat lo-fi…"
             value={musicPrompt}
             onChange={(e) => setMusicPrompt(e.target.value)}
             disabled={busy}
@@ -1565,7 +1565,7 @@ function Generate({
       {status === 'working' && (
         <p className="comment-muted">
           Generating{voice ? ' + narration' : ''}{music ? ' + music' : ''}… this can take a few minutes. You can leave
-          this page — it keeps running, and the status stays here.
+          this page. It keeps running, and the status stays here.
         </p>
       )}
       {status === 'stopping' && <p className="comment-muted">Stopping the generation…</p>}
@@ -1724,7 +1724,7 @@ function ProfileEmail({ me, onChange }: { me: Me; onChange: (email: string | nul
         >
           {me.email ? 'Change' : 'Add'}
         </button>
-        {!me.email && <span className="profile-email-hint">— needed to reset your password</span>}
+        {!me.email && <span className="profile-email-hint">(needed to reset your password)</span>}
       </div>
     )
   }
@@ -1813,7 +1813,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
           disabled={busy}
           autoFocus
         />
-        {status === 'sent' && <p style={{ color: '#4ade80', margin: 0 }}>Sent — thanks!</p>}
+        {status === 'sent' && <p style={{ color: '#4ade80', margin: 0 }}>Sent, thanks!</p>}
         {status === 'error' && <p style={{ color: 'var(--accent-2)', margin: 0 }}>{error}</p>}
         <div className="modal-actions">
           <button type="button" className="delete-btn-video" onClick={onClose} disabled={status === 'sending'}>
