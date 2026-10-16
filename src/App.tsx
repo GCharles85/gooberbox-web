@@ -1387,6 +1387,7 @@ function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () =
   const [postCount, setPostCount] = useState(0)
   const [totalLikes, setTotalLikes] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [showFeedback, setShowFeedback] = useState(false)
 
   useEffect(() => {
     if (!me?.username) return
@@ -1439,7 +1440,20 @@ function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () =
   return (
     <>
       <div className="profile-header">
-        <h2 className="profile-name">{me.username}</h2>
+        <h2 className="profile-name">
+          {me.username}
+          <button
+            type="button"
+            className="send-btn"
+            title="Contact GooberBox"
+            aria-label="Contact GooberBox with a request or feedback"
+            onClick={() => setShowFeedback(true)}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z" />
+            </svg>
+          </button>
+        </h2>
         <div className="profile-stats">
           <div className="stat">
             <span className="stat-num">{postCount}</span>
@@ -1462,6 +1476,89 @@ function Profile({ me, onDeleteAccount }: { me: Me | null; onDeleteAccount: () =
           <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} onRemove={removePost} />
         ))}
       </div>
+
+      {showFeedback && <FeedbackDialog onClose={() => setShowFeedback(false)} />}
     </>
+  )
+}
+
+// "Contact GooberBox" modal opened from the profile. Pick Request or Feedback, type a message, Send
+// (POST /api/feedback → emailed to the GooberBox account) or Cancel. Closes on backdrop click / Esc.
+function FeedbackDialog({ onClose }: { onClose: () => void }) {
+  const [type, setType] = useState<'request' | 'feedback'>('request')
+  const [message, setMessage] = useState('')
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [error, setError] = useState('')
+
+  // Close on Escape.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const busy = status === 'sending' || status === 'sent'
+
+  async function send() {
+    const body = message.trim()
+    if (!body) return
+    setStatus('sending')
+    setError('')
+    try {
+      const r = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ type, message: body }),
+      })
+      if (r.ok) {
+        setStatus('sent')
+        setTimeout(onClose, 1200)
+      } else {
+        const d = await r.json().catch(() => ({}))
+        setError(d?.error ?? 'Could not send. Please try again.')
+        setStatus('error')
+      }
+    } catch {
+      setError('Network error. Please try again.')
+      setStatus('error')
+    }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Contact GooberBox" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: 0 }}>Contact GooberBox</h3>
+        <p className="comment-muted" style={{ margin: 0 }}>Send us a request or some feedback.</p>
+        <div className="feedback-type">
+          <label>
+            <input type="radio" name="feedback-type" checked={type === 'request'} onChange={() => setType('request')} disabled={busy} /> Request
+          </label>
+          <label>
+            <input type="radio" name="feedback-type" checked={type === 'feedback'} onChange={() => setType('feedback')} disabled={busy} /> Feedback
+          </label>
+        </div>
+        <textarea
+          placeholder={type === 'request' ? 'What would you like to see?' : 'Share your feedback…'}
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          rows={5}
+          disabled={busy}
+          autoFocus
+        />
+        {status === 'sent' && <p style={{ color: '#4ade80', margin: 0 }}>Sent — thanks!</p>}
+        {status === 'error' && <p style={{ color: 'var(--accent-2)', margin: 0 }}>{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="delete-btn-video" onClick={onClose} disabled={status === 'sending'}>
+            Cancel
+          </button>
+          <button type="button" onClick={send} disabled={!message.trim() || busy}>
+            {status === 'sending' ? 'Sending…' : 'Send'}
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }

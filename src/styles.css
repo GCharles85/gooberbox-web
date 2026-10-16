@@ -349,7 +349,31 @@ select option { background: #16161f; color: var(--text); }
   align-items: center;
   gap: 16px;
 }
-.profile-name { margin: 0; font-size: 1.6rem; }
+.profile-name { margin: 0; font-size: 1.6rem; display: inline-flex; align-items: center; gap: 12px; }
+.send-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0; line-height: 0;
+  border-radius: 999px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--accent);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.send-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.send-btn svg { transform: translateX(-1px); }
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 1000; padding: 16px;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex; align-items: center; justify-content: center;
+}
+.modal {
+  width: 100%; max-width: 440px;
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 20px; display: flex; flex-direction: column; gap: 12px;
+}
+.feedback-type { display: flex; gap: 20px; }
+.feedback-type label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.modal textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 .profile-stats { display: flex; gap: 48px; }
 .profile-stats .stat { display: flex; flex-direction: column; align-items: center; }
 .profile-stats .stat-num { font-size: 1.8rem; font-weight: 700; color: var(--text); }
