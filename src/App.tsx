@@ -27,6 +27,7 @@ type FeedItem = {
   likes: number
   uploadedBy: string | null
   likedByMe: boolean
+  savedByMe: boolean
 }
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
 type ReplyItem = { id: number; username: string | null; name: string | null; content: string; createdAt: string }
@@ -86,6 +87,7 @@ export default function App() {
           <Route path="generate" element={<GenerateRoute />} />
           <Route path="messages" element={<MessagesRoute />} />
           <Route path="profile" element={<ProfileRoute />} />
+          <Route path="saved" element={<SavedRoute />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Route>
@@ -425,6 +427,16 @@ function ProfileRoute() {
     <>
       <Seo title="Your profile · GooberBox" description="Your GooberBox posts and stats." index={false} />
       <Profile me={me} onDeleteAccount={deleteAccount} setMe={setMe} />
+    </>
+  )
+}
+
+function SavedRoute() {
+  const { me } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo title="Saved posts · GooberBox" description="Posts you've bookmarked on GooberBox." index={false} />
+      <Saved me={me} />
     </>
   )
 }
@@ -852,6 +864,19 @@ function Community({ me }: { me: Me | null }) {
     )
   }
 
+  async function toggleSave(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/save`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    })
+    if (!r.ok) return
+    const data = await r.json()
+    setItems((prev) =>
+      prev.map((it) => (it.fileId === item.fileId ? { ...it, savedByMe: data.action === 'saved' } : it)),
+    )
+  }
+
   async function deletePost(item: FeedItem) {
     if (!confirm('Delete this post? This cannot be undone.')) return
     const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, {
@@ -905,7 +930,7 @@ function Community({ me }: { me: Me | null }) {
         {loading && <p>Loading…</p>}
         {!loading && shown.length === 0 && <p>No posts yet.</p>}
         {shown.map((item) => (
-          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} onRemove={dropItem} />
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onToggleSave={toggleSave} onDelete={deletePost} onRemove={dropItem} />
         ))}
       </div>
     </>
@@ -944,12 +969,14 @@ function FeedCard({
   item,
   me,
   onToggleLike,
+  onToggleSave,
   onDelete,
   onRemove,
 }: {
   item: FeedItem
   me: Me | null
   onToggleLike: (item: FeedItem) => void
+  onToggleSave: (item: FeedItem) => void
   onDelete: (item: FeedItem) => void
   onRemove: (fileId: string) => void
 }) {
@@ -1008,6 +1035,18 @@ function FeedCard({
             <span className="like-count">({item.likes})</span>
           </>
         )}
+      </button>
+      <button
+        className={`save-btn${item.savedByMe ? ' saved' : ''}`}
+        onClick={() => onToggleSave(item)}
+        disabled={!me?.username}
+        title={me?.username ? '' : 'Please log in to save'}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+          fill={item.savedByMe ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+          <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" />
+        </svg>
+        <span className="save-text">{item.savedByMe ? 'Saved' : 'Save'}</span>
       </button>
       <a
         href="#"
@@ -1612,6 +1651,16 @@ function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccoun
     setTotalLikes((n) => Math.max(0, n + (data.action === 'liked' ? 1 : -1)))
   }
 
+  async function toggleSave(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/save`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setPosts((prev) =>
+      prev.map((it) => (it.fileId === item.fileId ? { ...it, savedByMe: data.action === 'saved' } : it)),
+    )
+  }
+
   function removePost(fileId: string) {
     setPosts((prev) => {
       const gone = prev.find((it) => it.fileId === fileId)
@@ -1663,6 +1712,13 @@ function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccoun
             <span className="stat-label">{totalLikes === 1 ? 'Like' : 'Likes'}</span>
           </div>
         </div>
+        <Link to="/saved" className="profile-saved-link">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+            fill="currentColor" stroke="currentColor" strokeWidth="2">
+            <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" />
+          </svg>
+          Saved posts
+        </Link>
         <ProfileEmail me={me} onChange={(email) => setMe({ ...me, email })} />
         <button className="profile-delete" onClick={onDeleteAccount}>
           Delete account
@@ -1673,11 +1729,83 @@ function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccoun
         {loading && <p>Loading…</p>}
         {!loading && posts.length === 0 && <p>You haven&apos;t posted anything yet.</p>}
         {posts.map((item) => (
-          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onDelete={deletePost} onRemove={removePost} />
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onToggleSave={toggleSave} onDelete={deletePost} onRemove={removePost} />
         ))}
       </div>
 
       {showFeedback && <FeedbackDialog onClose={() => setShowFeedback(false)} />}
+    </>
+  )
+}
+
+// Saved posts — the current user's bookmarks. Reachable only from the profile (no nav tab). Reuses
+// <FeedCard>, so like/comment/delete behave as elsewhere; un-bookmarking here drops the card from the list.
+function Saved({ me }: { me: Me | null }) {
+  const [posts, setPosts] = useState<FeedItem[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!me?.username) return
+    fetch('/api/items/saved', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: FeedItem[]) => setPosts(Array.isArray(d) ? d : []))
+      .catch(() => setPosts([]))
+      .finally(() => setLoading(false))
+  }, [me])
+
+  async function toggleLike(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/like`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setPosts((prev) =>
+      prev.map((it) => (it.fileId === item.fileId ? { ...it, likedByMe: data.action === 'liked', likes: data.newLikeCount } : it)),
+    )
+  }
+
+  // Un-bookmarking on this page removes the post — it no longer belongs in the saved list.
+  async function toggleSave(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/save`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    if (data.action === 'unsaved') setPosts((prev) => prev.filter((it) => it.fileId !== item.fileId))
+  }
+
+  function removePost(fileId: string) {
+    setPosts((prev) => prev.filter((it) => it.fileId !== fileId))
+  }
+
+  async function deletePost(item: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) removePost(item.fileId)
+    else alert('Failed to delete post.')
+  }
+
+  if (!me?.username) {
+    return (
+      <div className="conversations-community">
+        <p>Please log in to view your saved posts.</p>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="profile-header">
+        <h2 className="profile-name">Saved posts</h2>
+        <Link to="/profile" className="profile-saved-link">
+          ← Back to profile
+        </Link>
+      </div>
+      <div className="scroll-container">
+        {loading && <p>Loading…</p>}
+        {!loading && posts.length === 0 && <p>You haven&apos;t saved any posts yet.</p>}
+        {posts.map((item) => (
+          <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onToggleSave={toggleSave} onDelete={deletePost} onRemove={removePost} />
+        ))}
+      </div>
     </>
   )
 }
