@@ -8,6 +8,19 @@
     <!-- Title + description are set per route by React 19 (see <Seo> in App.tsx). No static <title>
          here on purpose: a second <title> in <head> wins over React's by document order, which would
          pin every route to the same title. A future prerender pass (phase 4) bakes the real one in. -->
+    <!-- Baseline Open Graph / Twitter card. Social scrapers don't run the SPA's JS, so they read these
+         static tags when a link is shared. This is a branded, site-level card (not per-post) — per-post
+         previews need server-rendered meta (share-feature-plan.md, Phase 2). Absolute URLs required. -->
+    <meta property="og:site_name" content="GooberBox" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="GooberBox: AI videos & community" />
+    <meta property="og:description" content="Generate surreal AI videos from a text prompt and share them with the GooberBox community." />
+    <meta property="og:url" content="https://gooberboks.com/" />
+    <meta property="og:image" content="https://gooberboks.com/assets/goober.jpg" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="GooberBox: AI videos & community" />
+    <meta name="twitter:description" content="Generate surreal AI videos from a text prompt and share them with the GooberBox community." />
+    <meta name="twitter:image" content="https://gooberboks.com/assets/goober.jpg" />
     <style>
       html, body { background: #0b0b12; }
     </style>

@@ -9,6 +9,7 @@ import {
   useLocation,
   useNavigate,
   useOutletContext,
+  useParams,
   useSearchParams,
 } from 'react-router-dom'
 
@@ -83,6 +84,7 @@ export default function App() {
         <Route index element={<CommunityRoute />} />
         <Route path="login" element={<LoginRoute />} />
         <Route path="reset" element={<ResetPasswordRoute />} />
+        <Route path="p/:fileId" element={<PostRoute />} />
         <Route element={<RequireAuth />}>
           <Route path="generate" element={<GenerateRoute />} />
           <Route path="messages" element={<MessagesRoute />} />
@@ -439,6 +441,11 @@ function SavedRoute() {
       <Saved me={me} />
     </>
   )
+}
+
+function PostRoute() {
+  const { me } = useOutletContext<AppContext>()
+  return <Post me={me} />
 }
 
 function ResetPasswordRoute() {
@@ -998,9 +1005,27 @@ function FeedCard({
   onRemove: (fileId: string) => void
 }) {
   const [showComments, setShowComments] = useState(false)
+  const [showShare, setShowShare] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const isOwner = !!me?.username && me.username === item.uploadedBy
   const created = postCreatedAt(item.fileId, item.path)
+
+  // Always share the canonical prod permalink (never a localhost URL during dev).
+  const shareUrl = `${CANONICAL_ORIGIN}/p/${item.fileId}`
+  const shareText = `Check out this AI video by ${item.uploadedBy ?? 'someone'} on GooberBox`
+
+  async function handleShare() {
+    // Mobile browsers: native share sheet (SMS/iMessage/WhatsApp/installed apps). Desktop: our drawer.
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: 'GooberBox', text: shareText, url: shareUrl })
+      } catch {
+        /* user cancelled or dismissed — nothing to do */
+      }
+    } else {
+      setShowShare(true)
+    }
+  }
 
   // If the video file is gone (deleted post/account), show a message then drop it from the feed.
   useEffect(() => {
@@ -1065,6 +1090,15 @@ function FeedCard({
         </svg>
         <span className="save-text">{item.savedByMe ? 'Saved' : 'Save'}</span>
       </button>
+      <button className="share-btn" onClick={handleShare} title="Share this post" aria-label="Share this post">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 16V4" />
+          <path d="M8 8l4-4 4 4" />
+          <path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+        </svg>
+        <span className="share-text">Share</span>
+      </button>
       <a
         href="#"
         className="scroll-item-btn"
@@ -1082,6 +1116,68 @@ function FeedCard({
         </button>
       )}
       {showComments && <CommentsPanel fileId={item.fileId} me={me} />}
+      {showShare && <ShareDrawer url={shareUrl} text={shareText} onClose={() => setShowShare(false)} />}
+    </div>
+  )
+}
+
+// Desktop fallback when the native share sheet (navigator.share) isn't available. Copy link + public
+// share-intent links (no API keys); each opens in a new tab or the relevant app.
+function ShareDrawer({ url, text, onClose }: { url: string; text: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Clipboard blocked — select the text so the user can copy manually.
+      const input = document.getElementById('share-url-input') as HTMLInputElement | null
+      input?.select()
+    }
+  }
+
+  const u = encodeURIComponent(url)
+  const t = encodeURIComponent(text)
+  const tu = encodeURIComponent(`${text} ${url}`)
+  const targets: { label: string; href: string }[] = [
+    { label: 'SMS', href: `sms:?&body=${tu}` },
+    { label: 'Email', href: `mailto:?subject=${encodeURIComponent('A GooberBox video')}&body=${tu}` },
+    { label: 'WhatsApp', href: `https://wa.me/?text=${tu}` },
+    { label: 'X', href: `https://twitter.com/intent/tweet?url=${u}&text=${t}` },
+    { label: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${u}` },
+    { label: 'Telegram', href: `https://t.me/share/url?url=${u}&text=${t}` },
+    { label: 'Reddit', href: `https://www.reddit.com/submit?url=${u}&title=${t}` },
+  ]
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Share this post" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: 0 }}>Share this post</h3>
+        <div className="share-copy">
+          <input id="share-url-input" type="text" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" onClick={copy}>{copied ? 'Copied!' : 'Copy link'}</button>
+        </div>
+        <div className="share-grid">
+          {targets.map((s) => (
+            <a key={s.label} className="share-option" href={s.href} target="_blank" rel="noopener noreferrer" onClick={onClose}>
+              {s.label}
+            </a>
+          ))}
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="delete-btn-video" onClick={onClose}>Close</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -1822,6 +1918,83 @@ function Saved({ me }: { me: Me | null }) {
         {posts.map((item) => (
           <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onToggleSave={toggleSave} onDelete={deletePost} onRemove={removePost} />
         ))}
+      </div>
+    </>
+  )
+}
+
+// Single post at /p/:fileId — the shareable permalink. Public (anonymous allowed); reuses <FeedCard>
+// so like/save/comments/delete behave as on the feed.
+function Post({ me }: { me: Me | null }) {
+  const { fileId } = useParams<{ fileId: string }>()
+  const navigate = useNavigate()
+  const [item, setItem] = useState<FeedItem | null>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading')
+
+  useEffect(() => {
+    if (!fileId) {
+      setStatus('missing')
+      return
+    }
+    setStatus('loading')
+    fetch(`/api/items/${encodeURIComponent(fileId)}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: FeedItem | null) => {
+        if (d && d.fileId) {
+          setItem(d)
+          setStatus('ready')
+        } else setStatus('missing')
+      })
+      .catch(() => setStatus('missing'))
+  }, [fileId])
+
+  async function toggleLike(it: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(it.fileId)}/like`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setItem((prev) => (prev ? { ...prev, likedByMe: data.action === 'liked', likes: data.newLikeCount } : prev))
+  }
+
+  async function toggleSave(it: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(it.fileId)}/save`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setItem((prev) => (prev ? { ...prev, savedByMe: data.action === 'saved' } : prev))
+  }
+
+  async function deletePost(it: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(it.fileId)}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) navigate('/')
+    else alert('Failed to delete post.')
+  }
+
+  const author = item?.uploadedBy ?? null
+
+  return (
+    <>
+      <Seo
+        title={author ? `Video by ${author} · GooberBox` : 'Post · GooberBox'}
+        description={author ? `Watch this AI video by ${author} on GooberBox.` : 'Watch this AI video on GooberBox.'}
+      />
+      <div className="scroll-container">
+        <p style={{ margin: '0 0 4px' }}>
+          <Link to="/">Back to the community</Link>
+        </p>
+        {status === 'loading' && <p>Loading…</p>}
+        {status === 'missing' && <p>This post is no longer available.</p>}
+        {status === 'ready' && item && (
+          <FeedCard
+            item={item}
+            me={me}
+            onToggleLike={toggleLike}
+            onToggleSave={toggleSave}
+            onDelete={deletePost}
+            onRemove={() => setStatus('missing')}
+          />
+        )}
       </div>
     </>
   )
