@@ -568,7 +568,12 @@ function passwordChecks(pw: string): { label: string; ok: boolean }[] {
 }
 
 function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login')
+  // Mode lives in the URL (?mode=register|forgot), not component state, so the browser Back button
+  // returns to the login form instead of skipping past /login to wherever the user came from.
+  const [params, setParams] = useSearchParams()
+  const rawMode = params.get('mode')
+  const mode: 'login' | 'register' | 'forgot' =
+    rawMode === 'register' || rawMode === 'forgot' ? rawMode : 'login'
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [email, setEmail] = useState('')
@@ -581,11 +586,23 @@ function Login({ onSuccess }: { onSuccess: (m: Me) => void }) {
   const checks = passwordChecks(password)
   const strong = checks.every((c) => c.ok)
 
+  // Switch mode by pushing a history entry (keeping ?next=), so Back pops it off and lands on the
+  // login form. Removing ?mode returns to login.
   function switchMode(m: 'login' | 'register' | 'forgot') {
-    setMode(m)
+    setParams((prev) => {
+      const p = new URLSearchParams(prev)
+      if (m === 'login') p.delete('mode')
+      else p.set('mode', m)
+      return p
+    })
+  }
+
+  // Clear transient UI (errors, the "sent" confirmation) whenever the mode changes — covers both the
+  // in-page links and the Back/Forward buttons.
+  useEffect(() => {
     setError('')
     setForgotSent(false)
-  }
+  }, [mode])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -1796,7 +1813,7 @@ function Saved({ me }: { me: Me | null }) {
       <div className="profile-header">
         <h2 className="profile-name">Saved posts</h2>
         <Link to="/profile" className="profile-saved-link">
-          ← Back to profile
+          Back to profile
         </Link>
       </div>
       <div className="scroll-container">
