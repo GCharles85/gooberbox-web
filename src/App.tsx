@@ -1608,8 +1608,18 @@ function Generate({
   const [musicPrompt, setMusicPrompt] = useState('')
   const [voices, setVoices] = useState<{ id: string; name: string; description: string }[]>([])
   const [voiceId, setVoiceId] = useState('')
+  // When the server's auto-narration/music flag is on, the model authors the narration and music, so we
+  // hide the direction inputs and don't send them (GET /generate/config).
+  const [autoNM, setAutoNM] = useState(false)
 
   const busy = status === 'working' || status === 'stopping'
+
+  useEffect(() => {
+    fetch('/api/generate/config', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setAutoNM(!!d?.autoNarrationMusic))
+      .catch(() => {})
+  }, [])
 
   // Load narrator voices the first time narration is enabled.
   useEffect(() => {
@@ -1625,12 +1635,14 @@ function Generate({
     if (!prompt.trim()) return
     onGenerate({
       prompt: prompt.trim(),
-      numScenes,
+      // Auto path: let the model choose the scene count too (0 = auto).
+      numScenes: autoNM ? 0 : numScenes,
       voice,
       music,
       voiceId: voiceId || undefined,
-      narrationPrompt: narrationPrompt.trim() || undefined,
-      musicPrompt: musicPrompt.trim() || undefined,
+      // No user direction on the auto path — the model writes narration/music itself.
+      narrationPrompt: autoNM ? undefined : narrationPrompt.trim() || undefined,
+      musicPrompt: autoNM ? undefined : musicPrompt.trim() || undefined,
     })
   }
 
@@ -1654,18 +1666,20 @@ function Generate({
           disabled={busy}
           style={{ fontSize: 15 }}
         />
-        <label>
-          Scenes (0 = auto):{' '}
-          <input
-            type="number"
-            min={0}
-            max={8}
-            value={numScenes}
-            onChange={(e) => setNumScenes(Number(e.target.value))}
-            style={{ width: 60 }}
-            disabled={busy}
-          />
-        </label>
+        {!autoNM && (
+          <label>
+            Scenes (0 = auto):{' '}
+            <input
+              type="number"
+              min={0}
+              max={8}
+              value={numScenes}
+              onChange={(e) => setNumScenes(Number(e.target.value))}
+              style={{ width: 60 }}
+              disabled={busy}
+            />
+          </label>
+        )}
         <label>
           <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
         </label>
@@ -1681,24 +1695,31 @@ function Generate({
                 </option>
               ))}
             </select>
-            <input
-              placeholder="Narration guidance (optional): tone, who speaks, what to emphasize…"
-              value={narrationPrompt}
-              onChange={(e) => setNarrationPrompt(e.target.value)}
-              disabled={busy}
-            />
+            {!autoNM && (
+              <input
+                placeholder="Narration guidance (optional): tone, who speaks, what to emphasize…"
+                value={narrationPrompt}
+                onChange={(e) => setNarrationPrompt(e.target.value)}
+                disabled={busy}
+              />
+            )}
           </>
         )}
         <label>
           <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
         </label>
-        {music && (
+        {music && !autoNM && (
           <input
             placeholder="Describe the music (optional): e.g. dreamy ambient synth, upbeat lo-fi…"
             value={musicPrompt}
             onChange={(e) => setMusicPrompt(e.target.value)}
             disabled={busy}
           />
+        )}
+        {autoNM && (voice || music) && (
+          <p className="comment-muted" style={{ margin: 0, fontSize: 13 }}>
+            GooberBox writes the {voice && music ? 'narration and music' : voice ? 'narration' : 'music'} for you from your prompt.
+          </p>
         )}
         {status === 'working' ? (
           <button type="button" className="delete-btn-video" onClick={onStop}>
