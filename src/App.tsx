@@ -85,14 +85,29 @@ function Seo({ title, description, index = true }: { title: string; description:
   )
 }
 
-// Feed scroll position saved when leaving the community feed for a user profile, so Back (or the
-// Community nav) returns the viewer to the same row. Module-level so it survives SPA route changes
-// (it resets on a full reload, which is fine). AppLayout discards it on any detour that isn't the feed
-// or a profile; Community restores it on mount and clears it. Null = nothing to restore.
-let savedCommunityScroll: number | null = null
+// The paths that have a scroll-restoring feed (community + following).
+const FEED_PATHS = ['/', '/following']
+
+// Scroll position saved when leaving a feed (community or following) for a user profile, so Back — or
+// clicking that feed's nav — returns the viewer to the same row. Tagged with the feed path so each feed
+// only restores its own position. Module-level so it survives SPA route changes (resets on full reload,
+// which is fine). AppLayout discards it on any detour that isn't a profile or that same feed; the feed
+// restores it on mount and clears it. Null = nothing to restore.
+let savedFeedScroll: { path: string; y: number } | null = null
+
+// Restore (once, after the feed loads) the scroll position saved for `path`, then clear it so a later
+// fresh visit starts at the top. Two rAFs let the grid lay out first. Shared by Community and Following.
+function useFeedScrollRestore(path: string, loading: boolean) {
+  useEffect(() => {
+    if (loading || savedFeedScroll?.path !== path) return
+    const y = savedFeedScroll.y
+    savedFeedScroll = null
+    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)))
+  }, [loading, path])
+}
 
 // A username rendered as a link to their public profile (/u/:username), or to /profile when it's you.
-// Clicking from the community feed captures the current scroll so returning lands on the same row.
+// Clicking from a feed captures that feed's current scroll so returning lands on the same row.
 function AuthorLink({ username, me }: { username: string | null; me: Me | null }) {
   const location = useLocation()
   if (!username) return <>anon</>
@@ -103,7 +118,8 @@ function AuthorLink({ username, me }: { username: string | null; me: Me | null }
       to={to}
       className="author-link"
       onClick={() => {
-        if (location.pathname === '/') savedCommunityScroll = window.scrollY
+        const p = location.pathname
+        if (FEED_PATHS.includes(p)) savedFeedScroll = { path: p, y: window.scrollY }
       }}
     >
       {username}
@@ -181,6 +197,7 @@ export default function App() {
         <Route path="p/:fileId" element={<PostRoute />} />
         <Route path="u/:username" element={<UserProfileRoute />} />
         <Route element={<RequireAuth />}>
+          <Route path="following" element={<FollowingRoute />} />
           <Route path="generate" element={<GenerateRoute />} />
           <Route path="messages" element={<MessagesRoute />} />
           <Route path="profile" element={<ProfileRoute />} />
@@ -228,11 +245,12 @@ function AppLayout() {
       .finally(() => setAuthLoading(false))
   }, [])
 
-  // Discard the saved feed scroll as soon as the viewer goes anywhere that isn't the feed or a user
-  // profile — so a straight Back from a profile restores the row, but a detour (e.g. Messages) does not.
+  // Discard the saved feed scroll as soon as the viewer goes anywhere that isn't a user profile or the
+  // same feed it was saved from — so a straight Back from a profile (or clicking that feed's nav)
+  // restores the row, but a detour elsewhere (Messages, the other feed, etc.) does not.
   useEffect(() => {
     const p = location.pathname
-    if (p !== '/' && !p.startsWith('/u/')) savedCommunityScroll = null
+    if (savedFeedScroll && !p.startsWith('/u/') && p !== savedFeedScroll.path) savedFeedScroll = null
   }, [location.pathname])
 
   async function logout() {
@@ -473,6 +491,16 @@ function CommunityRoute() {
   )
 }
 
+function FollowingRoute() {
+  const { me } = useOutletContext<AppContext>()
+  return (
+    <>
+      <Seo title="Following · GooberBox" description="Posts from people you follow on GooberBox." index={false} />
+      <Following me={me} />
+    </>
+  )
+}
+
 function LoginRoute() {
   const { me, setMe } = useOutletContext<AppContext>()
   const navigate = useNavigate()
@@ -630,6 +658,13 @@ function Nav({ me, onLogout, hasUnread }: { me: Me | null; onLogout: () => void;
             Community
           </NavLink>
         </li>
+        {me?.username && (
+          <li>
+            <NavLink to="/following" className={cls} onClick={close}>
+              Following
+            </NavLink>
+          </li>
+        )}
         <li>
           <NavLink to="/generate" className={cls} onClick={close}>
             Generate
@@ -974,14 +1009,8 @@ function Community({ me }: { me: Me | null }) {
   }, [filter])
 
   // Restore the feed scroll position saved when the viewer opened a profile (browser Back or the
-  // Community nav both remount this component). Wait for the feed to load so the page has its height,
-  // then clear it so a later fresh visit starts at the top.
-  useEffect(() => {
-    if (loading || savedCommunityScroll == null) return
-    const y = savedCommunityScroll
-    savedCommunityScroll = null
-    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)))
-  }, [loading])
+  // Community nav both remount this component).
+  useFeedScrollRestore('/', loading)
 
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase()
@@ -1076,6 +1105,67 @@ function Community({ me }: { me: Me | null }) {
         ))}
       </div>
     </>
+  )
+}
+
+// The "Following" feed: only posts by people the current user follows, newest first. Reuses FeedCard and
+// the same like/save/delete handlers as the community feed, minus the user search.
+function Following({ me }: { me: Me | null }) {
+  const [items, setItems] = useState<FeedItem[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!me?.username) return
+    setLoading(true)
+    fetch('/api/items/following', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: FeedItem[]) => setItems(Array.isArray(d) ? d : []))
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false))
+  }, [me])
+
+  // Same scroll restoration as the community feed, but for the /following position.
+  useFeedScrollRestore('/following', loading)
+
+  async function toggleLike(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/like`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setItems((prev) =>
+      prev.map((it) => (it.fileId === item.fileId ? { ...it, likedByMe: data.action === 'liked', likes: data.newLikeCount } : it)),
+    )
+  }
+
+  async function toggleSave(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/save`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const data = await r.json()
+    setItems((prev) => prev.map((it) => (it.fileId === item.fileId ? { ...it, savedByMe: data.action === 'saved' } : it)))
+  }
+
+  async function deletePost(item: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) setItems((prev) => prev.filter((it) => it.fileId !== item.fileId))
+    else alert('Failed to delete post.')
+  }
+
+  function dropItem(fileId: string) {
+    setItems((prev) => prev.filter((it) => it.fileId !== fileId))
+  }
+
+  return (
+    <div className="scroll-container">
+      {loading && <p>Loading…</p>}
+      {!loading && items.length === 0 && (
+        <p>No posts yet from people you follow. <Link to="/">Find people in the community</Link>.</p>
+      )}
+      {items.map((item) => (
+        <FeedCard key={item.fileId} item={item} me={me} onToggleLike={toggleLike} onToggleSave={toggleSave} onDelete={deletePost} onRemove={dropItem} />
+      ))}
+    </div>
   )
 }
 
