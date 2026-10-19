@@ -1854,12 +1854,12 @@ function Generate({
     if (!prompt.trim()) return
     onGenerate({
       prompt: prompt.trim(),
-      // Auto path: let the model choose the scene count too (0 = auto).
+      // Hands-off auto mode: send only the prompt (the model decides scenes, narration, music, voices);
+      // the toggles/pickers/direction fields don't apply and aren't sent.
       numScenes: autoNM ? 0 : numScenes,
-      voice,
-      music,
-      voiceId: voiceId || undefined,
-      // No user direction on the auto path — the model writes narration/music itself.
+      voice: autoNM ? undefined : voice,
+      music: autoNM ? undefined : music,
+      voiceId: autoNM ? undefined : voiceId || undefined,
       narrationPrompt: autoNM ? undefined : narrationPrompt.trim() || undefined,
       musicPrompt: autoNM ? undefined : musicPrompt.trim() || undefined,
     })
@@ -1899,45 +1899,48 @@ function Generate({
             />
           </label>
         )}
-        <label>
-          <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
-        </label>
-        {voice && (
+        {!autoNM && (
           <>
-            <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} disabled={busy}>
-              <option value="">
-                {voices.length ? 'Default narrator (first available)' : 'Default narrator'}
-              </option>
-              {voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}: {v.description}
-                </option>
-              ))}
-            </select>
-            {!autoNM && (
+            <label>
+              <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} disabled={busy} /> Narration
+            </label>
+            {voice && (
+              <>
+                <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} disabled={busy}>
+                  <option value="">
+                    {voices.length ? 'Default narrator (first available)' : 'Default narrator'}
+                  </option>
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}: {v.description}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  placeholder="Narration guidance (optional): tone, who speaks, what to emphasize…"
+                  value={narrationPrompt}
+                  onChange={(e) => setNarrationPrompt(e.target.value)}
+                  disabled={busy}
+                />
+              </>
+            )}
+            <label>
+              <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
+            </label>
+            {music && (
               <input
-                placeholder="Narration guidance (optional): tone, who speaks, what to emphasize…"
-                value={narrationPrompt}
-                onChange={(e) => setNarrationPrompt(e.target.value)}
+                placeholder="Describe the music (optional): e.g. dreamy ambient synth, upbeat lo-fi…"
+                value={musicPrompt}
+                onChange={(e) => setMusicPrompt(e.target.value)}
                 disabled={busy}
               />
             )}
           </>
         )}
-        <label>
-          <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} disabled={busy} /> Music
-        </label>
-        {music && !autoNM && (
-          <input
-            placeholder="Describe the music (optional): e.g. dreamy ambient synth, upbeat lo-fi…"
-            value={musicPrompt}
-            onChange={(e) => setMusicPrompt(e.target.value)}
-            disabled={busy}
-          />
-        )}
-        {autoNM && (voice || music) && (
+        {autoNM && (
           <p className="comment-muted" style={{ margin: 0, fontSize: 13 }}>
-            GooberBox writes the {voice && music ? 'narration and music' : voice ? 'narration' : 'music'} for you from your prompt.
+            Just describe your video. GooberBox writes the narration and music (and picks the voices) from your prompt.
+            Say things like “no music” or “no narration” if you want to leave one out.
           </p>
         )}
         {status === 'working' ? (
