@@ -1177,62 +1177,60 @@ function FeedCard({
         />
         Your browser does not support HTML5 video.
       </video>
-      <button
-        className={`like-btn${item.likedByMe ? ' liked' : ''}`}
-        onClick={() => onToggleLike(item)}
-        disabled={!me?.username}
-        title={me?.username ? '' : 'Please login to like'}
-      >
-        {me?.username ? (
-          <>
-            <span className="heart">{item.likedByMe ? '♥' : '♡'}</span>
-            <span className="like-text">{item.likedByMe ? 'Liked' : 'Like'}</span>
-            <span className="like-count">({item.likes})</span>
-          </>
-        ) : (
-          <>
-            <span>Please log in to like.</span>
-            <span className="like-count">({item.likes})</span>
-          </>
-        )}
-      </button>
-      <button
-        className={`save-btn${item.savedByMe ? ' saved' : ''}`}
-        onClick={() => onToggleSave(item)}
-        disabled={!me?.username}
-        title={me?.username ? '' : 'Please log in to save'}
-      >
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
-          fill={item.savedByMe ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-          <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" />
-        </svg>
-        <span className="save-text">{item.savedByMe ? 'Saved' : 'Save'}</span>
-      </button>
-      <button className="share-btn" onClick={handleShare} title="Share this post" aria-label="Share this post">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
-          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 16V4" />
-          <path d="M8 8l4-4 4 4" />
-          <path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
-        </svg>
-        <span className="share-text">Share</span>
-      </button>
-      <a
-        href="#"
-        className="scroll-item-btn"
-        style={{ flex: 1 }}
-        onClick={(e) => {
-          e.preventDefault()
-          setShowComments((s) => !s)
-        }}
-      >
-        {showComments ? 'Hide comments' : 'See what people think'}
-      </a>
-      {isOwner && (
-        <button className="delete-btn-video" style={{ flex: 1 }} onClick={() => onDelete(item)}>
-          Delete
+      <div className="scroll-item-actions">
+        <button
+          className={`card-act${item.likedByMe ? ' liked' : ''}`}
+          onClick={() => onToggleLike(item)}
+          disabled={!me?.username}
+          title={me?.username ? (item.likedByMe ? 'Unlike' : 'Like') : 'Log in to like'}
+          aria-label="Like"
+        >
+          <span className="heart" aria-hidden="true">{item.likedByMe ? '♥' : '♡'}</span>
+          <span className="card-act-count">{item.likes}</span>
         </button>
-      )}
+        <button
+          className={`card-act${item.savedByMe ? ' saved' : ''}`}
+          onClick={() => onToggleSave(item)}
+          disabled={!me?.username}
+          title={me?.username ? (item.savedByMe ? 'Saved — tap to remove' : 'Save') : 'Log in to save'}
+          aria-label="Save"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+            fill={item.savedByMe ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+            <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" />
+          </svg>
+        </button>
+        <button className="card-act" onClick={handleShare} title="Share this post" aria-label="Share this post">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+            fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 16V4" />
+            <path d="M8 8l4-4 4 4" />
+            <path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+          </svg>
+        </button>
+        <button
+          className={`card-act${showComments ? ' active' : ''}`}
+          onClick={() => setShowComments((s) => !s)}
+          title={showComments ? 'Hide comments' : 'Comments'}
+          aria-label="Comments"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+            fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a8.38 8.38 0 0 1-.9-4 8.5 8.5 0 0 1 17 0z" />
+          </svg>
+        </button>
+        {isOwner && (
+          <button className="card-act danger" onClick={() => onDelete(item)} title="Delete post" aria-label="Delete post">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+          </button>
+        )}
+      </div>
       {showComments && <CommentsPanel fileId={item.fileId} me={me} />}
       {showShare && <ShareDrawer url={shareUrl} text={shareText} onClose={() => setShowShare(false)} />}
     </div>
@@ -1351,11 +1349,13 @@ function CommentsPanel({ fileId, me }: { fileId: string; me: Me | null }) {
 
   return (
     <div className="comments-panel">
-      {loading && <p className="comment-muted">Loading comments…</p>}
-      {!loading && comments.length === 0 && <p className="comment-muted">No comments yet.</p>}
-      {comments.map((c) => (
-        <CommentRow key={c.id} comment={c} me={me} onDelete={deleteComment} />
-      ))}
+      <div className="comment-list">
+        {loading && <p className="comment-muted">Loading comments…</p>}
+        {!loading && comments.length === 0 && <p className="comment-muted">No comments yet.</p>}
+        {comments.map((c) => (
+          <CommentRow key={c.id} comment={c} me={me} onDelete={deleteComment} />
+        ))}
+      </div>
       {me?.username ? (
         <>
           <form onSubmit={submit} className="comment-form">
