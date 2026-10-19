@@ -376,6 +376,7 @@ select option { background: #16161f; color: var(--text); }
 
 /* --- profile page --- */
 .profile-header {
+  position: relative;
   max-width: 900px;
   margin: 1.5rem auto 0;
   padding: 24px 20px;
@@ -443,3 +444,62 @@ select option { background: #16161f; color: var(--text); }
   background: none; border: none; padding: 0; cursor: pointer;
   color: var(--accent); font: inherit; text-decoration: underline;
 }
+
+/* ---------- Author link + public user profile ---------- */
+.author-link { color: var(--accent); font-weight: 600; text-decoration: none; }
+.author-link:hover { text-decoration: underline; }
+
+/* Clickable follower/following counts */
+.follow-counts { display: flex; gap: 32px; }
+.follow-count {
+  background: none; border: none; cursor: pointer; padding: 4px 2px;
+  color: var(--muted); font: inherit; font-size: 14px;
+}
+.follow-count .stat-num { color: var(--text); font-weight: 700; margin-right: 4px; }
+.follow-count:hover { color: var(--text); }
+
+/* Action buttons (follow / message / restrict / block) */
+.user-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.ua-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 14px;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text); text-decoration: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.ua-btn:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ua-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ua-btn.danger { color: var(--accent-2); }
+.ua-btn.danger:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+.ua-btn:disabled { opacity: 0.55; cursor: default; }
+.restrict-note { max-width: 520px; text-align: center; font-size: 13px; margin: 0; }
+
+/* Followers/following list overlay — covers the profile header card; the count tabs stay visible on top */
+.follow-overlay {
+  position: absolute; inset: 0; z-index: 5;
+  background: rgba(18, 18, 28, 0.97);
+  border: 1px solid var(--border-strong); border-radius: 16px;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.follow-overlay-tabs {
+  display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.fo-tab {
+  flex: 1; background: none; border: none; cursor: pointer; font: inherit; font-weight: 600;
+  color: var(--muted); padding: 8px 6px; border-radius: var(--radius-sm);
+}
+.fo-tab:hover { color: var(--text); }
+.fo-tab.active { color: #fff; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.follow-overlay-close {
+  background: none; border: none; cursor: pointer; color: var(--muted);
+  font-size: 22px; line-height: 1; padding: 4px 8px; border-radius: var(--radius-sm);
+}
+.follow-overlay-close:hover { color: var(--text); background: var(--surface-2); }
+.follow-overlay-list { flex: 1; overflow-y: auto; padding: 6px; }
+.follow-overlay-list > p { text-align: center; padding: 24px 0; margin: 0; }
+.follow-overlay-row {
+  display: block; padding: 12px 14px; border-radius: var(--radius-sm);
+  color: var(--text); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--border);
+}
+.follow-overlay-row:last-child { border-bottom: none; }
+.follow-overlay-row:hover { background: var(--surface-2); color: var(--accent); }

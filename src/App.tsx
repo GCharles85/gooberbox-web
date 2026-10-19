@@ -30,6 +30,16 @@ type FeedItem = {
   likedByMe: boolean
   savedByMe: boolean
 }
+type Relationship = 'none' | 'restrict' | 'block'
+type ProfileView = {
+  username: string
+  followers: number
+  following: number
+  postCount: number
+  totalLikes: number
+  posts: FeedItem[]
+  viewer: { followedByMe: boolean; relationship: Relationship; blockedMe: boolean }
+}
 type CommentItem = { id: number; content: string; username: string | null; createdAt: string }
 type ReplyItem = { id: number; username: string | null; name: string | null; content: string; createdAt: string }
 type GenStatus = 'idle' | 'working' | 'stopping' | 'done' | 'error'
@@ -75,6 +85,90 @@ function Seo({ title, description, index = true }: { title: string; description:
   )
 }
 
+// Feed scroll position saved when leaving the community feed for a user profile, so Back (or the
+// Community nav) returns the viewer to the same row. Module-level so it survives SPA route changes
+// (it resets on a full reload, which is fine). AppLayout discards it on any detour that isn't the feed
+// or a profile; Community restores it on mount and clears it. Null = nothing to restore.
+let savedCommunityScroll: number | null = null
+
+// A username rendered as a link to their public profile (/u/:username), or to /profile when it's you.
+// Clicking from the community feed captures the current scroll so returning lands on the same row.
+function AuthorLink({ username, me }: { username: string | null; me: Me | null }) {
+  const location = useLocation()
+  if (!username) return <>anon</>
+  const isMe = me?.username === username
+  const to = isMe ? '/profile' : `/u/${encodeURIComponent(username)}`
+  return (
+    <Link
+      to={to}
+      className="author-link"
+      onClick={() => {
+        if (location.pathname === '/') savedCommunityScroll = window.scrollY
+      }}
+    >
+      {username}
+    </Link>
+  )
+}
+
+// The clickable follower/following counts plus the list overlay that covers the profile header card.
+// Shared by your own profile and other users' profiles. Must be rendered inside a position:relative
+// `.profile-header` so the overlay (position:absolute; inset:0) covers that card.
+function FollowCounts({ username, followers, following }: { username: string; followers: number; following: number }) {
+  const [tab, setTab] = useState<'followers' | 'following' | null>(null)
+  const [list, setList] = useState<string[] | null>(null)
+
+  useEffect(() => {
+    if (!tab) return
+    setList(null)
+    let active = true
+    fetch(`/api/users/${encodeURIComponent(username)}/${tab}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d: string[]) => active && setList(Array.isArray(d) ? d : []))
+      .catch(() => active && setList([]))
+    return () => {
+      active = false
+    }
+  }, [tab, username])
+
+  return (
+    <>
+      <div className="follow-counts">
+        <button type="button" className="follow-count" onClick={() => setTab('followers')}>
+          <span className="stat-num">{followers}</span> {followers === 1 ? 'follower' : 'followers'}
+        </button>
+        <button type="button" className="follow-count" onClick={() => setTab('following')}>
+          <span className="stat-num">{following}</span> following
+        </button>
+      </div>
+      {tab && (
+        <div className="follow-overlay">
+          <div className="follow-overlay-tabs">
+            <button type="button" className={`fo-tab${tab === 'followers' ? ' active' : ''}`} onClick={() => setTab('followers')}>
+              {followers} Followers
+            </button>
+            <button type="button" className={`fo-tab${tab === 'following' ? ' active' : ''}`} onClick={() => setTab('following')}>
+              {following} Following
+            </button>
+            <button type="button" className="follow-overlay-close" aria-label="Close list" onClick={() => setTab(null)}>×</button>
+          </div>
+          <div className="follow-overlay-list">
+            {list === null && <p className="comment-muted">Loading…</p>}
+            {list !== null && list.length === 0 && (
+              <p className="comment-muted">{tab === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}</p>
+            )}
+            {list?.map((u) => (
+              <Link key={u} to={`/u/${encodeURIComponent(u)}`} className="follow-overlay-row" onClick={() => setTab(null)}>
+                {u}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
 // Route table. The SPA already serves index.html for any path (CloudFront fallback), so these
 // client routes make deep links, refresh, and Back/Forward work.
 export default function App() {
@@ -85,6 +179,7 @@ export default function App() {
         <Route path="login" element={<LoginRoute />} />
         <Route path="reset" element={<ResetPasswordRoute />} />
         <Route path="p/:fileId" element={<PostRoute />} />
+        <Route path="u/:username" element={<UserProfileRoute />} />
         <Route element={<RequireAuth />}>
           <Route path="generate" element={<GenerateRoute />} />
           <Route path="messages" element={<MessagesRoute />} />
@@ -99,6 +194,7 @@ export default function App() {
 
 function AppLayout() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [me, setMe] = useState<Me | null>(null)
   // True until /api/auth/me resolves, so a logged-in user deep-linking a protected route isn't
   // bounced to /login before the auth check finishes (RequireAuth waits on this).
@@ -131,6 +227,13 @@ function AppLayout() {
       .catch(() => {})
       .finally(() => setAuthLoading(false))
   }, [])
+
+  // Discard the saved feed scroll as soon as the viewer goes anywhere that isn't the feed or a user
+  // profile — so a straight Back from a profile restores the row, but a detour (e.g. Messages) does not.
+  useEffect(() => {
+    const p = location.pathname
+    if (p !== '/' && !p.startsWith('/u/')) savedCommunityScroll = null
+  }, [location.pathname])
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
@@ -446,6 +549,11 @@ function SavedRoute() {
 function PostRoute() {
   const { me } = useOutletContext<AppContext>()
   return <Post me={me} />
+}
+
+function UserProfileRoute() {
+  const { me, showToast } = useOutletContext<AppContext>()
+  return <UserProfile me={me} showToast={showToast} />
 }
 
 function ResetPasswordRoute() {
@@ -865,6 +973,16 @@ function Community({ me }: { me: Me | null }) {
     return () => clearTimeout(id)
   }, [filter])
 
+  // Restore the feed scroll position saved when the viewer opened a profile (browser Back or the
+  // Community nav both remount this component). Wait for the feed to load so the page has its height,
+  // then clear it so a later fresh visit starts at the top.
+  useEffect(() => {
+    if (loading || savedCommunityScroll == null) return
+    const y = savedCommunityScroll
+    savedCommunityScroll = null
+    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)))
+  }, [loading])
+
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase()
     if (!f) return items
@@ -1038,14 +1156,14 @@ function FeedCard({
     return (
       <div className="scroll-item unavailable">
         <div className="unavailable-msg">This video is not available</div>
-        <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
+        <div className="scroll-item-user">by <AuthorLink username={item.uploadedBy} me={me} /></div>
       </div>
     )
   }
 
   return (
     <div className="scroll-item">
-      <div className="scroll-item-user">by {item.uploadedBy ?? 'anon'}</div>
+      <div className="scroll-item-user">by <AuthorLink username={item.uploadedBy} me={me} /></div>
       {created && (
         <div className="scroll-item-date" title={created.toLocaleString()}>
           {relativeTime(created)}
@@ -1401,6 +1519,7 @@ function Messages({
   const [newUser, setNewUser] = useState('')
   const [searchResults, setSearchResults] = useState<string[] | null>(null) // null = not searched yet
   const lastIdRef = useRef(0)
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const isDraft = selected != null && selected.conversationId === 0
 
@@ -1408,6 +1527,16 @@ function Messages({
     setSelected(c)
     if (c.conversationId > 0 && c.lastMessageId) onRead(c.conversationId, c.lastMessageId)
   }
+
+  // Deep link from a profile's "Message" button: /messages?to=<username> opens that chat (an existing
+  // conversation if there is one, otherwise a draft), then strips the param so it won't re-fire.
+  useEffect(() => {
+    const to = searchParams.get('to')
+    if (!to) return
+    const existing = convos.find((c) => c.participant === to)
+    setSelected(existing ?? { conversationId: 0, participant: to, lastMessageTime: '' })
+    setSearchParams({}, { replace: true })
+  }, [searchParams, convos, setSearchParams])
 
   // Full history on selecting a real conversation (drafts have no server conversation yet).
   useEffect(() => {
@@ -1758,17 +1887,21 @@ function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccoun
   const [posts, setPosts] = useState<FeedItem[]>([])
   const [postCount, setPostCount] = useState(0)
   const [totalLikes, setTotalLikes] = useState(0)
+  const [followers, setFollowers] = useState(0)
+  const [following, setFollowing] = useState(0)
   const [loading, setLoading] = useState(true)
   const [showFeedback, setShowFeedback] = useState(false)
 
   useEffect(() => {
     if (!me?.username) return
     fetch('/api/items/mine', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : { posts: [], postCount: 0, totalLikes: 0 }))
+      .then((r) => (r.ok ? r.json() : { posts: [], postCount: 0, totalLikes: 0, followers: 0, following: 0 }))
       .then((d) => {
         setPosts(Array.isArray(d.posts) ? d.posts : [])
         setPostCount(d.postCount ?? 0)
         setTotalLikes(d.totalLikes ?? 0)
+        setFollowers(d.followers ?? 0)
+        setFollowing(d.following ?? 0)
       })
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -1846,6 +1979,7 @@ function Profile({ me, onDeleteAccount, setMe }: { me: Me | null; onDeleteAccoun
             <span className="stat-label">{totalLikes === 1 ? 'Like' : 'Likes'}</span>
           </div>
         </div>
+        <FollowCounts username={me.username} followers={followers} following={following} />
         <Link to="/saved" className="profile-saved-link">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
             fill="currentColor" stroke="currentColor" strokeWidth="2">
@@ -2017,6 +2151,199 @@ function Post({ me }: { me: Me | null }) {
           />
         )}
       </div>
+    </>
+  )
+}
+
+// Another user's public profile (/u/:username): follower/following counts (click to see the lists in an
+// overlay), follow/unfollow, message, restrict, block — and their posts. Mutual block hides content and
+// shows a blocked state. Reachable by clicking an author name anywhere a post is shown.
+function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) => void }) {
+  const { username = '' } = useParams<{ username: string }>()
+  const navigate = useNavigate()
+  const [data, setData] = useState<ProfileView | null>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading')
+  const [posts, setPosts] = useState<FeedItem[]>([])
+  const [busy, setBusy] = useState(false)
+
+  const isMe = !!me?.username && me.username === username
+
+  useEffect(() => {
+    setStatus('loading')
+    fetch(`/api/users/${encodeURIComponent(username)}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: ProfileView | null) => {
+        if (d && d.username) {
+          setData(d)
+          setPosts(Array.isArray(d.posts) ? d.posts : [])
+          setStatus('ready')
+        } else setStatus('missing')
+      })
+      .catch(() => setStatus('missing'))
+  }, [username])
+
+  async function toggleLike(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/like`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const d = await r.json()
+    setPosts((prev) => prev.map((it) => (it.fileId === item.fileId ? { ...it, likedByMe: d.action === 'liked', likes: d.newLikeCount } : it)))
+  }
+
+  async function toggleSave(item: FeedItem) {
+    if (!me?.username) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}/save`, { method: 'POST', credentials: 'same-origin' })
+    if (!r.ok) return
+    const d = await r.json()
+    setPosts((prev) => prev.map((it) => (it.fileId === item.fileId ? { ...it, savedByMe: d.action === 'saved' } : it)))
+  }
+
+  async function deletePost(item: FeedItem) {
+    if (!confirm('Delete this post? This cannot be undone.')) return
+    const r = await fetch(`/api/items/${encodeURIComponent(item.fileId)}`, { method: 'DELETE', credentials: 'same-origin' })
+    if (r.ok) setPosts((prev) => prev.filter((it) => it.fileId !== item.fileId))
+    else alert('Failed to delete post.')
+  }
+
+  async function toggleFollow() {
+    if (!data || busy) return
+    setBusy(true)
+    try {
+      const r = await fetch(`/api/users/${encodeURIComponent(username)}/follow`, { method: 'POST', credentials: 'same-origin' })
+      if (r.status === 403) {
+        showToast("You can't follow this user.")
+        return
+      }
+      if (!r.ok) return
+      const d = await r.json()
+      setData({ ...data, followers: d.followers, viewer: { ...data.viewer, followedByMe: d.following } })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // kind is the server value: 'none' | 'restrict' | 'block'.
+  async function setRel(kind: 'none' | 'restrict' | 'block') {
+    if (!data || busy) return
+    setBusy(true)
+    try {
+      const wasBlocked = data.viewer.relationship === 'block'
+      const r = await fetch(`/api/users/${encodeURIComponent(username)}/relationship`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ kind }),
+      })
+      if (!r.ok) return
+      // Blocking/unblocking flips whether posts and follow state are visible, so re-fetch the profile for
+      // an accurate view; restrict/unrestrict only changes a flag, so patch it in place.
+      if (kind === 'block' || wasBlocked) {
+        const pr = await fetch(`/api/users/${encodeURIComponent(username)}`, { credentials: 'same-origin' })
+        if (pr.ok) {
+          const pd: ProfileView = await pr.json()
+          setData(pd)
+          setPosts(Array.isArray(pd.posts) ? pd.posts : [])
+        }
+      } else {
+        const disp: Relationship = kind === 'restrict' ? 'restrict' : 'none'
+        setData({ ...data, viewer: { ...data.viewer, relationship: disp } })
+      }
+      showToast(kind === 'block' ? 'Blocked.' : kind === 'restrict' ? 'Restricted.' : wasBlocked ? 'Unblocked.' : 'Removed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (status === 'loading') {
+    return (
+      <div className="scroll-container">
+        <p>Loading…</p>
+      </div>
+    )
+  }
+  if (status === 'missing' || !data) {
+    return (
+      <div className="conversations-community" style={{ maxWidth: 420, margin: '2rem auto', padding: 16, textAlign: 'center' }}>
+        <Seo title="User not found · GooberBox" description="That user doesn’t exist." index={false} />
+        <h2>User not found</h2>
+        <p>
+          <Link to="/">Back to the community</Link>
+        </p>
+      </div>
+    )
+  }
+
+  const { relationship, blockedMe, followedByMe } = data.viewer
+  const iBlocked = relationship === 'block'
+  const restricted = relationship === 'restrict'
+
+  return (
+    <>
+      <Seo title={`${data.username} · GooberBox`} description={`${data.username}'s AI videos on GooberBox.`} index={false} />
+      <div className="profile-header user-profile-header">
+        <h2 className="profile-name">{data.username}</h2>
+        <div className="profile-stats">
+          <div className="stat">
+            <span className="stat-num">{data.postCount}</span>
+            <span className="stat-label">{data.postCount === 1 ? 'Post' : 'Posts'}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-num">{data.totalLikes}</span>
+            <span className="stat-label">{data.totalLikes === 1 ? 'Like' : 'Likes'}</span>
+          </div>
+        </div>
+        <FollowCounts username={data.username} followers={data.followers} following={data.following} />
+
+        {isMe ? (
+          <Link to="/profile" className="profile-saved-link">Go to your profile</Link>
+        ) : blockedMe ? (
+          <p className="comment-muted">This account is unavailable.</p>
+        ) : iBlocked ? (
+          <div className="user-actions">
+            <button type="button" className="ua-btn" disabled={busy} onClick={() => setRel('none')}>Unblock</button>
+          </div>
+        ) : me?.username ? (
+          <div className="user-actions">
+            <button type="button" className={`ua-btn${followedByMe ? ' active' : ''}`} disabled={busy} onClick={toggleFollow}>
+              {followedByMe ? 'Following' : 'Follow'}
+            </button>
+            <button type="button" className="ua-btn" onClick={() => navigate(`/messages?to=${encodeURIComponent(data.username)}`)}>
+              Message
+            </button>
+            <button type="button" className="ua-btn" disabled={busy} onClick={() => setRel(restricted ? 'none' : 'restrict')}>
+              {restricted ? 'Unrestrict' : 'Restrict'}
+            </button>
+            <button type="button" className="ua-btn danger" disabled={busy} onClick={() => setRel('block')}>Block</button>
+          </div>
+        ) : (
+          <div className="user-actions">
+            <Link to={`/login?next=${encodeURIComponent('/u/' + data.username)}`} className="ua-btn">Log in to follow</Link>
+          </div>
+        )}
+
+        {restricted && (
+          <p className="comment-muted restrict-note">
+            You've restricted {data.username} — their posts are hidden from your feed. You still see their comments, and they can still message you.
+          </p>
+        )}
+      </div>
+
+      {!blockedMe && !iBlocked && (
+        <div className="scroll-container">
+          {posts.length === 0 && <p>No posts yet.</p>}
+          {posts.map((item) => (
+            <FeedCard
+              key={item.fileId}
+              item={item}
+              me={me}
+              onToggleLike={toggleLike}
+              onToggleSave={toggleSave}
+              onDelete={deletePost}
+              onRemove={(id) => setPosts((prev) => prev.filter((it) => it.fileId !== id))}
+            />
+          ))}
+        </div>
+      )}
     </>
   )
 }
