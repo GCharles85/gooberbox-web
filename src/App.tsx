@@ -29,7 +29,13 @@ type FeedItem = {
   uploadedBy: string | null
   likedByMe: boolean
   savedByMe: boolean
+  // Whether the viewer follows uploadedBy. Absent from an older API, in which case no follow button shows.
+  authorFollowedByMe?: boolean
 }
+// A follow/unfollow made this session, by username. Lists are fetched once, so this is what keeps every
+// button for an author (feed cards + the profile header) in step after a click. followers is the
+// server's count from the last successful call; pending is true while a request is in flight.
+type FollowEntry = { following: boolean; followers?: number; pending?: boolean }
 type Relationship = 'none' | 'restrict' | 'block'
 type ProfileView = {
   username: string
@@ -60,6 +66,9 @@ type AppContext = {
   markRead: (conversationId: number, lastMessageId: number) => void
   deleteAccount: () => void
   showToast: (msg: string) => void
+  follows: Record<string, FollowEntry>
+  setFollow: (username: string, follow: boolean) => void
+  forgetFollow: (username: string) => void
 }
 
 // Canonical host for SEO tags. Apex (not www); the www→apex redirect is a CloudFront Function
@@ -124,6 +133,27 @@ function AuthorLink({ username, me }: { username: string | null; me: Me | null }
     >
       {username}
     </Link>
+  )
+}
+
+// Follow/Following button beside a post's author. `serverFollowing` is what the list was fetched with;
+// a click made this session (AppContext.follows) takes precedence so every card for the author agrees.
+// Clicking "Follow" follows, clicking "Following" unfollows — same as the button on profile pages.
+function FollowButton({ username, serverFollowing }: { username: string; serverFollowing: boolean }) {
+  const { follows, setFollow } = useOutletContext<AppContext>()
+  const entry = follows[username]
+  const following = entry?.following ?? serverFollowing
+  return (
+    <button
+      type="button"
+      className={`follow-btn${following ? ' active' : ''}`}
+      disabled={!!entry?.pending}
+      aria-pressed={following}
+      aria-label={`${following ? 'Unfollow' : 'Follow'} ${username}`}
+      onClick={() => setFollow(username, !following)}
+    >
+      {following ? 'Following' : 'Follow'}
+    </button>
   )
 }
 
@@ -236,6 +266,68 @@ function AppLayout() {
     if (toastRef.current) clearTimeout(toastRef.current)
     toastRef.current = window.setTimeout(() => setToast(''), 3000)
   }, [])
+
+  // Follow state changed this session (see FollowEntry), tagged with the account that made it. A
+  // different account reads an empty map, so one user's clicks never show on another's buttons.
+  const viewerName = me?.username ?? null
+  const [followState, setFollowState] = useState<{ owner: string | null; map: Record<string, FollowEntry> }>({
+    owner: null,
+    map: {},
+  })
+  const follows = useMemo(
+    () => (followState.owner === viewerName ? followState.map : {}),
+    [followState, viewerName],
+  )
+  const pendingFollows = useRef(new Set<string>())
+  const setFollows = useCallback(
+    (update: (s: Record<string, FollowEntry>) => Record<string, FollowEntry>) =>
+      setFollowState((st) => {
+        const current = st.owner === viewerName ? st.map : {}
+        const map = update(current)
+        return map === st.map && st.owner === viewerName ? st : { owner: viewerName, map }
+      }),
+    [viewerName],
+  )
+
+  // Follow (PUT) or unfollow (DELETE) — the action the button showed, never a server-side toggle, so a
+  // stale button can't flip the wrong way. Optimistic: flips at once, reverts if the call fails. One
+  // request per author at a time, so a double-click sends one.
+  const setFollow = useCallback(
+    async (username: string, follow: boolean) => {
+      if (pendingFollows.current.has(username)) return
+      pendingFollows.current.add(username)
+      setFollows((s) => ({ ...s, [username]: { ...s[username], following: follow, pending: true } }))
+      let next: FollowEntry = { following: !follow }
+      try {
+        const r = await fetch(`/api/users/${encodeURIComponent(username)}/follow`, {
+          method: follow ? 'PUT' : 'DELETE',
+          credentials: 'same-origin',
+        })
+        if (r.ok) {
+          const d = await r.json()
+          next = { following: d.following, followers: d.followers }
+        } else {
+          showToast(r.status === 403 ? "You can't follow this user." : 'Something went wrong. Try again.')
+        }
+      } catch {
+        showToast('Something went wrong. Try again.')
+      } finally {
+        pendingFollows.current.delete(username)
+        setFollows((s) => ({ ...s, [username]: { ...s[username], ...next, pending: false } }))
+      }
+    },
+    [showToast, setFollows],
+  )
+
+  // Drop the session override for one user once fresher server data has been loaded for them.
+  const forgetFollow = useCallback((username: string) => {
+    setFollows((s) => {
+      if (!(username in s) || s[username].pending) return s
+      const rest = { ...s }
+      delete rest[username]
+      return rest
+    })
+  }, [setFollows])
 
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'same-origin' })
@@ -464,6 +556,9 @@ function AppLayout() {
     markRead,
     deleteAccount,
     showToast,
+    follows,
+    setFollow,
+    forgetFollow,
   }
 
   return (
@@ -1251,9 +1346,20 @@ function FeedCard({
     )
   }
 
+  // Logged-in viewers only, never on your own posts, and only when the API sent the follow flag.
+  const showFollow = !!me?.username && !!item.uploadedBy && !isOwner && item.authorFollowedByMe !== undefined
+
   return (
     <div className="scroll-item">
-      <div className="scroll-item-user">by <AuthorLink username={item.uploadedBy} me={me} /></div>
+      <div className="scroll-item-user">
+        by <AuthorLink username={item.uploadedBy} me={me} />
+        {showFollow && (
+          <>
+            <span className="follow-sep" aria-hidden="true">·</span>
+            <FollowButton username={item.uploadedBy!} serverFollowing={!!item.authorFollowedByMe} />
+          </>
+        )}
+      </div>
       {created && (
         <div className="scroll-item-date" title={created.toLocaleString()}>
           {relativeTime(created)}
@@ -2254,6 +2360,7 @@ function Post({ me }: { me: Me | null }) {
 function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) => void }) {
   const { username = '' } = useParams<{ username: string }>()
   const navigate = useNavigate()
+  const { follows, setFollow, forgetFollow } = useOutletContext<AppContext>()
   const [data, setData] = useState<ProfileView | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading')
   const [posts, setPosts] = useState<FeedItem[]>([])
@@ -2270,10 +2377,11 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
           setData(d)
           setPosts(Array.isArray(d.posts) ? d.posts : [])
           setStatus('ready')
+          forgetFollow(d.username) // fresh server state wins over an earlier click
         } else setStatus('missing')
       })
       .catch(() => setStatus('missing'))
-  }, [username])
+  }, [username, forgetFollow])
 
   async function toggleLike(item: FeedItem) {
     if (!me?.username) return
@@ -2298,22 +2406,6 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
     else alert('Failed to delete post.')
   }
 
-  async function toggleFollow() {
-    if (!data || busy) return
-    setBusy(true)
-    try {
-      const r = await fetch(`/api/users/${encodeURIComponent(username)}/follow`, { method: 'POST', credentials: 'same-origin' })
-      if (r.status === 403) {
-        showToast("You can't follow this user.")
-        return
-      }
-      if (!r.ok) return
-      const d = await r.json()
-      setData({ ...data, followers: d.followers, viewer: { ...data.viewer, followedByMe: d.following } })
-    } finally {
-      setBusy(false)
-    }
-  }
 
   // kind is the server value: 'none' | 'restrict' | 'block'.
   async function setRel(kind: 'none' | 'restrict' | 'block') {
@@ -2336,6 +2428,7 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
           const pd: ProfileView = await pr.json()
           setData(pd)
           setPosts(Array.isArray(pd.posts) ? pd.posts : [])
+          forgetFollow(pd.username) // a block removed any follow server-side
         }
       } else {
         const disp: Relationship = kind === 'restrict' ? 'restrict' : 'none'
@@ -2366,7 +2459,11 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
     )
   }
 
-  const { relationship, blockedMe, followedByMe } = data.viewer
+  const { relationship, blockedMe } = data.viewer
+  // Follow state + count: a click made this session (here or on a post card) wins over the fetched profile.
+  const followEntry = follows[data.username]
+  const followedByMe = followEntry?.following ?? data.viewer.followedByMe
+  const followers = followEntry?.followers ?? data.followers
   const iBlocked = relationship === 'block'
   const restricted = relationship === 'restrict'
 
@@ -2385,7 +2482,7 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
             <span className="stat-label">{data.totalLikes === 1 ? 'Like' : 'Likes'}</span>
           </div>
         </div>
-        <FollowCounts username={data.username} followers={data.followers} following={data.following} />
+        <FollowCounts username={data.username} followers={followers} following={data.following} />
 
         {isMe ? (
           <Link to="/profile" className="profile-saved-link">Go to your profile</Link>
@@ -2397,7 +2494,12 @@ function UserProfile({ me, showToast }: { me: Me | null; showToast: (m: string) 
           </div>
         ) : me?.username ? (
           <div className="user-actions">
-            <button type="button" className={`ua-btn${followedByMe ? ' active' : ''}`} disabled={busy} onClick={toggleFollow}>
+            <button
+              type="button"
+              className={`ua-btn${followedByMe ? ' active' : ''}`}
+              disabled={busy || !!followEntry?.pending}
+              onClick={() => setFollow(data.username, !followedByMe)}
+            >
               {followedByMe ? 'Following' : 'Follow'}
             </button>
             <button type="button" className="ua-btn" onClick={() => navigate(`/messages?to=${encodeURIComponent(data.username)}`)}>
